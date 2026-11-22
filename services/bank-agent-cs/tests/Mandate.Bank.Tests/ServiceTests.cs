@@ -108,6 +108,42 @@ public sealed class ServiceTests
     }
 
     [Test]
+    public async Task Mandate_revoked_between_evaluation_and_commit_is_not_accepted()
+    {
+        var mirror = new RegoMirrorPolicy();
+        var policy = new CallbackPolicy(async (input, ct) =>
+        {
+            var decision = await mirror.EvaluateAsync(input, ct);
+            var key = (Fixtures.Subject, "vrp-1");
+            _store.Mandates[key] = _store.Mandates[key] with { Status = "revoked" };
+            return decision;
+        });
+        var intent = Fixtures.Intent();
+        var service = new PaymentService(_store, _store, policy, new FakeApprovals(), _clock, NullLogger<PaymentService>.Instance);
+        var result = await service.SubmitAsync(Fixtures.Caller, "run-revoked:pay", "run-revoked", intent,
+            FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "revoked"), CancellationToken.None);
+        Assert.Equal(SubmitStatus.MandateUnavailable, result.Status, "revocation won the commit race");
+    }
+
+    [Test]
+    public async Task Mandate_limit_lowered_between_evaluation_and_commit_is_not_accepted()
+    {
+        var mirror = new RegoMirrorPolicy();
+        var policy = new CallbackPolicy(async (input, ct) =>
+        {
+            var decision = await mirror.EvaluateAsync(input, ct);
+            var key = (Fixtures.Subject, "vrp-1");
+            _store.Mandates[key] = _store.Mandates[key] with { MaxIndividualMinor = 1 };
+            return decision;
+        });
+        var intent = Fixtures.Intent();
+        var service = new PaymentService(_store, _store, policy, new FakeApprovals(), _clock, NullLogger<PaymentService>.Instance);
+        var result = await service.SubmitAsync(Fixtures.Caller, "run-limit:pay", "run-limit", intent,
+            FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "limit"), CancellationToken.None);
+        Assert.Equal(SubmitStatus.MandateUnavailable, result.Status, "lowered limit won the commit race");
+    }
+
+    [Test]
     public async Task Accepted_event_matches_contract_shape()
     {
         var intent = Fixtures.Intent();

@@ -18,7 +18,8 @@
 | Outbox backlog | `outbox` unpublished rows > 1000 or oldest > 5 min | NATS health, relay logs |
 | JetStream consumer lag | `orchestrator-*` num_pending > 500 | KEDA should be scaling; check LLM latency, DB pool |
 | Dead letters | messages on `mandate.dlq.orchestrator` | inspect payload; fix producer contract; republish |
-| Payment outcome unknown | settlement logs `outcome_unknown` after 10 attempts | query the bank by end-to-end id; see reconciliation |
+| Payment outcome unknown | settlement reaches the configured unknown-outcome attempt cap | query the bank by end-to-end id; see reconciliation |
+| Settlement internal error | settlement reaches the configured unexpected-error attempt cap with `internal_error` | inspect the exception and reconcile by end-to-end id before changing the row |
 | Policy unavailable | decision reason `policy_unavailable` | OPA sidecar health; payments fail closed meanwhile |
 | Delegation rejections | `mandate.delegation.verifications{mode=enforce,reason!=accept}` > 0 for 5 min | read the reason: `revocation_stale` (trust authority or network), `peer_mismatch`/`sub_mismatch` (possible replay), `bad_signature` (bundle drift) |
 | Revocation list stale | bank log `revocation list refresh failed` for > 30 s | trust authority health and the bank's mTLS path to it; payments fail closed meanwhile |
@@ -35,6 +36,10 @@
 3. Never create a new payment for the same intent. If the bank has it, wait for the worker's
    poll; if not, and the bank's idempotency window has passed, fail it so the user is told:
    `UPDATE payments SET next_attempt_at = now() WHERE id = ...` after setting attempts to the cap.
+
+An uncertain retry uses the creditor and initiation snapshot captured at acceptance. Do not edit
+that snapshot during reconciliation. Legacy rows without a snapshot still use the registry; if
+their payee is missing, restore the original registry record or reconcile them manually.
 
 ### Key rotation
 * **Approval key (gateway):** add the new key, publish both in JWKS (`keys.JWKS(active, retired...)`),

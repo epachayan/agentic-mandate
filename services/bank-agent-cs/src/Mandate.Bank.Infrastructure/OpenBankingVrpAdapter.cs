@@ -47,12 +47,20 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
 
     public async Task<BankResult> SubmitAsync(BankInstruction i, CancellationToken ct)
     {
-        var initiation = JsonNode.Parse(i.Mandate.InitiationJson) ?? new JsonObject();
+        JsonNode initiation;
+        try
+        {
+            initiation = JsonNode.Parse(i.InitiationJson) ?? new JsonObject();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            throw new BankTransientException("stored payment instruction is invalid", ex);
+        }
         var body = new JsonObject
         {
             ["Data"] = new JsonObject
             {
-                ["ConsentId"] = i.Mandate.MandateId,
+                ["ConsentId"] = i.Intent.MandateId,
                 ["PSUAuthenticationMethod"] = "UK.OBIE.SCANotRequired",
                 ["Initiation"] = initiation,
                 ["Instruction"] = new JsonObject
@@ -63,9 +71,9 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                     ["InstructedAmount"] = new JsonObject { ["Amount"] = i.Intent.Amount, ["Currency"] = i.Intent.Currency },
                     ["CreditorAccount"] = new JsonObject
                     {
-                        ["SchemeName"] = i.Payee.SchemeName,
-                        ["Identification"] = i.Payee.Identification,
-                        ["Name"] = Truncate(i.Payee.DisplayName, 70),
+                        ["SchemeName"] = i.Creditor.SchemeName,
+                        ["Identification"] = i.Creditor.Identification,
+                        ["Name"] = Truncate(i.Creditor.Name, 70),
                     },
                 },
             },
@@ -119,7 +127,18 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
             switch (resp.StatusCode)
             {
                 case HttpStatusCode.Created or HttpStatusCode.OK:
-                    return MapStatus(text);
+                    try
+                    {
+                        return MapStatus(text);
+                    }
+                    catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+                    {
+                        if (sent)
+                        {
+                            throw new BankOutcomeUnknownException("bank response could not be parsed after submission", ex);
+                        }
+                        throw new BankTransientException("bank status response could not be parsed", ex);
+                    }
                 case HttpStatusCode.Unauthorized:
                     _token = null; // expired or revoked; next attempt fetches a new one
                     throw new BankTransientException("access token rejected");
@@ -133,7 +152,20 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                     }
                     throw new BankTransientException($"bank error {(int)resp.StatusCode}");
                 default:
-                    var code = ErrorCode(text) ?? $"http_{(int)resp.StatusCode}";
+                    string? code;
+                    try
+                    {
+                        code = ErrorCode(text);
+                    }
+                    catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+                    {
+                        if (sent)
+                        {
+                            throw new BankOutcomeUnknownException("bank rejection response could not be parsed after submission", ex);
+                        }
+                        throw new BankTransientException("bank rejection response could not be parsed", ex);
+                    }
+                    code ??= $"http_{(int)resp.StatusCode}";
                     log.LogWarning("bank rejected request: {Status} {Code}", (int)resp.StatusCode, code);
                     return new BankResult(BankOutcome.Rejected, null, code);
             }
@@ -157,14 +189,7 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
 
     private static string? ErrorCode(string json)
     {
-        try
-        {
-            return JsonNode.Parse(json)?["Errors"]?[0]?["ErrorCode"]?.GetValue<string>();
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
+        return JsonNode.Parse(json)?["Errors"]?[0]?["ErrorCode"]?.GetValue<string>();
     }
 
     /// <summary>Detached JWS over the exact request body (header..signature).</summary>
@@ -231,8 +256,16 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                 {
                     throw new BankTransientException($"token endpoint returned {(int)resp.StatusCode}");
                 }
-                var tok = await resp.Content.ReadFromJsonAsync<TokenResponse>(ct)
+                TokenResponse tok;
+                try
+                {
+                    tok = await resp.Content.ReadFromJsonAsync<TokenResponse>(ct)
                           ?? throw new BankTransientException("empty token response");
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+                {
+                    throw new BankTransientException("token response could not be parsed", ex);
+                }
                 _token = tok.access_token;
                 _tokenExpiry = now.AddSeconds(Math.Max(30, tok.expires_in - 60));
                 return _token;

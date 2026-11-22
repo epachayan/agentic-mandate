@@ -172,4 +172,21 @@ public sealed class VrpAdapterTests
         var polled = await a5.GetStatusAsync("v", CancellationToken.None);
         Assert.True(polled.Outcome == BankOutcome.Rejected && polled.Reason == "U001", "status reason");
     }
+
+    [Test]
+    public async Task Non_string_payment_id_is_outcome_unknown()
+    {
+        var (adapter, _) = Adapter((_, _) => StubHandler.Json(HttpStatusCode.Created,
+            """{"Data":{"DomesticVRPId":42,"Status":"AcceptedSettlementCompleted"}}"""));
+        await Assert.ThrowsAsync<BankOutcomeUnknownException>(
+            () => adapter.SubmitAsync(Instruction(), CancellationToken.None), "numeric payment id after send is unknown");
+    }
+
+    [Test]
+    public async Task Unparseable_created_body_is_outcome_unknown()
+    {
+        var (adapter, _) = Adapter((_, _) => StubHandler.Json(HttpStatusCode.Created, "not json"));
+        await Assert.ThrowsAsync<BankOutcomeUnknownException>(
+            () => adapter.SubmitAsync(Instruction(), CancellationToken.None), "unparseable response after send is unknown");
+    }
 }

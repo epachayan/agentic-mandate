@@ -331,3 +331,16 @@ second-level suffixes (co.in, gov.uk and similar). Rejected: matching any token 
 (look-alikes such as bescom-billing.example would pass) and binding senders to payees in the bank
 registry (the registry has no sender data today; a later item).
 
+*D32 (bank settlement, owner 2026-11-22). A payment owns the bank instruction accepted for it.*
+The creditor account and canonical VRP initiation JSON are stored with the payment when policy and
+approval checks accept it. The first send still verifies that the live payee is active and the
+mandate is authorised and unexpired; after any possible send, all retries use the stored snapshot
+and the same idempotency key. This prevents a registry edit from redirecting a retry and prevents
+a removal from abandoning an outcome-unknown payment. Existing rows with no snapshot keep the
+legacy lookup path and require reconciliation if their registry record is missing. Any response
+parse error after a request was sent is outcome-unknown; pre-send parse errors remain transient.
+Unexpected settlement errors are counted and bounded. At acceptance commit, the bank locks and
+re-checks the mandate's status, validity, currency and ceilings, and uses the locked period limit,
+so policy evaluation cannot race a revocation or limit reduction. Rejected: re-reading the live
+registry for uncertain retries, because mutable data must not change or strand an instruction that
+may already have reached the bank.

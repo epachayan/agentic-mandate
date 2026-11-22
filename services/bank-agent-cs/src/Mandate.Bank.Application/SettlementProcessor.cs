@@ -43,8 +43,8 @@ public sealed class SettlementProcessor(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Unexpected: leave it leased; it comes back after the lease and is retried.
                 log.LogError(ex, "settlement of {PaymentId} failed unexpectedly", p.Id);
+                await HandleUnexpectedAsync(p, ex, ct);
             }
         }
         return due.Count;
@@ -74,17 +74,15 @@ public sealed class SettlementProcessor(
 
     private async Task SubmitAsync(Payment p, DateTimeOffset now, CancellationToken ct)
     {
-        var mandate = await registry.GetMandateAsync(p.Subject, p.Intent.MandateId, ct);
-        var payee = await registry.GetPayeeAsync(p.Subject, p.Intent.PayeeId, ct);
-        if (mandate is null || payee is null)
+        var instruction = await InstructionAsync(p, now, ct);
+        if (instruction is null)
         {
-            await FinishAsync(p, PaymentStatus.Failed, now, "registry_entry_removed", null, ct);
             return;
         }
         BankResult result;
         try
         {
-            result = await bank.SubmitAsync(new BankInstruction(p.Id, mandate, payee, p.Intent, p.EndToEndId), ct);
+            result = await bank.SubmitAsync(instruction, ct);
         }
         catch (BankTransientException ex)
         {
@@ -99,6 +97,48 @@ public sealed class SettlementProcessor(
             return;
         }
         await ApplyAsync(p, result, now, ct);
+    }
+
+    private async Task<BankInstruction?> InstructionAsync(Payment p, DateTimeOffset now, CancellationToken ct)
+    {
+        if (p.Creditor is not null && p.InitiationJson is not null)
+        {
+            if (p.Status == PaymentStatus.Accepted)
+            {
+                var payee = await registry.GetPayeeAsync(p.Subject, p.Intent.PayeeId, ct);
+                if (payee is null || payee.Status != "active")
+                {
+                    await FinishAsync(p, PaymentStatus.Failed, now, "payee_unavailable", null, ct);
+                    return null;
+                }
+                var mandate = await registry.GetMandateAsync(p.Subject, p.Intent.MandateId, ct);
+                if (mandate is null || mandate.Status != "authorised" || mandate.ValidTo is { } validTo && now >= validTo)
+                {
+                    await FinishAsync(p, PaymentStatus.Failed, now, "mandate_unavailable", null, ct);
+                    return null;
+                }
+            }
+            return new BankInstruction(p.Id, p.Creditor, p.InitiationJson, p.Intent, p.EndToEndId);
+        }
+
+        var legacyMandate = await registry.GetMandateAsync(p.Subject, p.Intent.MandateId, ct);
+        var legacyPayee = await registry.GetPayeeAsync(p.Subject, p.Intent.PayeeId, ct);
+        if (legacyMandate is null || legacyPayee is null)
+        {
+            if (p.Status == PaymentStatus.Accepted)
+            {
+                await FinishAsync(p, PaymentStatus.Failed, now, "registry_entry_removed", null, ct);
+            }
+            else
+            {
+                log.LogError("legacy payment {PaymentId} has an unknown outcome and missing registry data; reconciliation required", p.Id);
+                await SaveAsync(p, p.ScheduleRetry(now, "registry_entry_removed"), null, ct);
+            }
+            return null;
+        }
+        return new BankInstruction(p.Id,
+            new CreditorSnapshot(legacyPayee.SchemeName, legacyPayee.Identification, legacyPayee.DisplayName),
+            legacyMandate.InitiationJson, p.Intent, p.EndToEndId);
     }
 
     private async Task PollAsync(Payment p, DateTimeOffset now, CancellationToken ct)
@@ -153,6 +193,25 @@ public sealed class SettlementProcessor(
         var next = p.ScheduleRetry(now, reason);
         log.LogWarning(ex, "payment {PaymentId} attempt {Attempt} failed ({Reason}); retry at {Next}", p.Id, next.Attempts, reason, next.NextAttemptAt);
         await SaveAsync(p, next, emit ? PaymentEvents.StatusChanged(next, PaymentStatus.Accepted, now) : null, ct);
+    }
+
+    private async Task HandleUnexpectedAsync(Payment p, Exception ex, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        if (p.Attempts + 1 >= options.MaxTransientAttempts)
+        {
+            if (p.Status == PaymentStatus.Accepted)
+            {
+                await FinishAsync(p, PaymentStatus.Failed, now, "internal_error", null, ct);
+            }
+            else
+            {
+                log.LogError(ex, "submitted payment {PaymentId} needs reconciliation after repeated internal errors", p.Id);
+                await SaveAsync(p, p.ScheduleRetry(now, "internal_error") with { NextAttemptAt = DateTimeOffset.MaxValue }, null, ct);
+            }
+            return;
+        }
+        await SaveAsync(p, p.ScheduleRetry(now, "internal_error"), null, ct);
     }
 
     private async Task FinishAsync(Payment p, PaymentStatus terminal, DateTimeOffset now, string? reason, string? bankPaymentId, CancellationToken ct)

@@ -106,7 +106,8 @@ public sealed partial class PaymentService(
         }
 
         var now = clock.GetUtcNow();
-        var payment = Payment.NewAccepted(caller.Subject, clientReference, intent, evaluation.ApprovalJti, now) with
+        var payment = Payment.NewAccepted(caller.Subject, clientReference, intent, evaluation.ApprovalJti,
+            evaluation.Payee!, evaluation.Mandate, now) with
         {
             DelegationSerial = verified?.Serial,
             ParentSerial = verified?.ParentSerial,
@@ -116,7 +117,7 @@ public sealed partial class PaymentService(
         };
         var outcome = await store.CreateAcceptedAsync(new NewPayment(
             payment, idempotencyKey, requestHash, PaymentEvents.StatusChanged(payment, null, now),
-            evaluation.Mandate.PeriodLimitMinor, evaluation.Mandate.PeriodStart(now)), ct);
+            evaluation.Mandate.PeriodStart(now)), ct);
 
         return Outcome(outcome, payment, decision, clientReference);
     }
@@ -156,6 +157,8 @@ public sealed partial class PaymentService(
                 return new SubmitResult(SubmitStatus.Denied, Decision: PolicyDecision.FailClosed("approval_already_used"));
             case CreateStatus.PeriodLimitExceeded:
                 return new SubmitResult(SubmitStatus.Denied, Decision: PolicyDecision.FailClosed("exceeds_period_limit"));
+            case CreateStatus.MandateUnavailable:
+                return new SubmitResult(SubmitStatus.MandateUnavailable, Detail: "mandate changed before the payment was accepted");
             default:
                 throw new UnreachableException();
         }

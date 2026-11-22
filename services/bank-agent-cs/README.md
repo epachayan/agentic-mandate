@@ -9,6 +9,12 @@ It pays only **registered payees**, within the **mandate's limits**, and above t
 threshold only with an approval bound to the exact intent hash. It has no path to the user except
 through events.
 
+When a payment is accepted, its creditor and VRP initiation are stored as an immutable settlement
+snapshot. The first send still requires an active payee and authorised, unexpired mandate. If the
+bank outcome is unknown, every retry uses the snapshot and original idempotency key rather than
+mutable registry data. Legacy rows without a snapshot retain registry lookup and need manual
+reconciliation if that data is missing.
+
 ## Build and test
 
 ```sh
@@ -44,7 +50,7 @@ Clean architecture; dependencies point inwards.
 
 | Project | Responsibility |
 |---|---|
-| `Mandate.Bank.Domain` | `PaymentIntent`, `Payment` state machine, `Payee`, `MandateConsent`, policy records |
+| `Mandate.Bank.Domain` | `PaymentIntent`, `Payment` state machine and settlement snapshot, `Payee`, `MandateConsent`, policy records |
 | `Mandate.Bank.Application` | `PaymentService`, `SettlementProcessor`, `EvidenceService` (with the `ITrustAuthorityClient` port), events, ports, `BankTelemetry` |
 | `Mandate.Bank.Infrastructure` | Postgres store, OPA client, JWT approval verifier, JWS receipt signer, Open Banking VRP adapter, JetStream publisher, `SvidFiles`, `TrustAuthorityClient`; `Delegation/`: the verifier (`DelegationVerifier` split by concern: header, certificate reader, claims, patterns, one method per rule R1 to R11), the gate and the revocation cache |
 | `Mandate.Bank.Api` | host (`BankApp`, one `Add*` method per concern), `Options/`, `Endpoints/` (health, payments, evidence, registry, with `RequestContext`, `ProblemResults` and `PaymentRequestReader`), `Contracts/` (response DTOs), background workers |
