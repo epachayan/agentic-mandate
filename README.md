@@ -11,6 +11,10 @@ The model **extracts; it never decides**. Payees come only from the bank's regis
 evaluated beside the money, approvals are signed by the service that saw the human, and every
 payment is idempotent end to end. Compromising any single service is not enough to pay an attacker.
 
+The bank agent snapshots the creditor and payment initiation when it accepts a payment. A request
+with an uncertain bank outcome can therefore be retried with the same idempotency key even if the
+live payee registry changes, while the first send still requires an active payee and valid mandate.
+
 On top of that, the **Agent Trust Layer** gives every agent run, and every payment it makes, its
 own short-lived X.509 certificate with narrowed scopes and a money ceiling. It is verified by
 every service, revocable in under a second (with a kill switch per user or workload), recorded in

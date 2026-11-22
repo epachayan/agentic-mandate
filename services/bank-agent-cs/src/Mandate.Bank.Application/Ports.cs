@@ -14,7 +14,6 @@ public sealed record NewPayment(
     string IdempotencyKey,
     string RequestHash,
     OutboxMessage Event,
-    long PeriodLimitMinor,
     DateTimeOffset PeriodStart);
 
 public enum CreateStatus
@@ -28,6 +27,8 @@ public enum CreateStatus
     ApprovalReplayed,
     /// <summary>A concurrent payment used up the period limit between evaluation and commit.</summary>
     PeriodLimitExceeded,
+    /// <summary>The mandate changed after policy evaluation and cannot accept this payment.</summary>
+    MandateUnavailable,
 }
 
 public sealed record CreateOutcome(CreateStatus Status, Payment? Payment);
@@ -107,7 +108,15 @@ public interface IReceiptSigner
 }
 
 public sealed record BankInstruction(
-    string IdempotencyKey, MandateConsent Mandate, Payee Payee, PaymentIntent Intent, string EndToEndId);
+    string IdempotencyKey, CreditorSnapshot Creditor, string InitiationJson, PaymentIntent Intent, string EndToEndId)
+{
+    /// <summary>Builds an instruction from live registry data for legacy callers.</summary>
+    public BankInstruction(string idempotencyKey, MandateConsent mandate, Payee payee, PaymentIntent intent, string endToEndId)
+        : this(idempotencyKey, new CreditorSnapshot(payee.SchemeName, payee.Identification, payee.DisplayName),
+            mandate.InitiationJson, intent, endToEndId)
+    {
+    }
+}
 
 public enum BankOutcome
 {

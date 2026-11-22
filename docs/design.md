@@ -305,6 +305,13 @@ sequenceDiagram
 
 ### 4.5 Settlement
 
+Acceptance stores the creditor account and VRP initiation as a payment-owned snapshot. The first
+bank send still requires the registered payee to be active and the mandate to be authorised and
+unexpired. Once a request may have reached the bank, retries use only that immutable snapshot and
+the original idempotency key, so later registry edits or removals cannot redirect or strand it.
+Rows accepted before the snapshot migration keep the legacy registry lookup path and are sent to
+reconciliation if that registry entry is no longer available.
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -933,6 +940,8 @@ prior-payment counts, `outbox_unpublished (id) WHERE published_at IS NULL`.
 | OPA down | bank-agent | hard deny `policy_unavailable` | `Fails_closed_when_opa_is_down` |
 | Concurrent payments against one limit | bank-agent | mandate row lock + re-check in TX | `Postgres_period_limit_holds_under_concurrency` |
 | Bank timeout or 5xx after send | bank-agent | `outcome_unknown`, resubmit with the same key | `Unknown_outcome_resubmits_with_same_key`; e2e recovery from 4 consecutive 500s |
+| Bank response cannot be parsed after send | bank-agent | treat as `outcome_unknown`; count the attempt and resubmit with the same key | `Non_string_payment_id_is_outcome_unknown`, `Unparseable_created_body_is_outcome_unknown` |
+| Unexpected settlement exception | bank-agent | count it, retry with backoff, and stop automatic retries at the configured cap | `Unexpected_exception_counts_an_attempt` |
 | Two workers claim one payment | bank-agent | `SKIP LOCKED` lease + version check | `Concurrent_workers_process_once` |
 | User revokes Google or realm access | gateway / orchestrator | `invalid_grant` → not connected / not linked; user asked to reconnect | `TestRevokedGrantMeansNotConnected`, `test_revoked_refresh_token_means_not_linked` |
 | SVID rotation | all | go-spiffe streams updates; file mode reloads on mtime (10 s) | `spiffetls`, `SvidFiles` |

@@ -102,6 +102,71 @@ public sealed class SettlementTests : IDisposable
     }
 
     [Test]
+    public async Task Registry_edit_after_accept_does_not_change_creditor()
+    {
+        var p = await Accepted();
+        var original = p.Creditor!.Identification;
+        var key = (Fixtures.Subject, p.Intent.PayeeId);
+        _store.Payees[key] = _store.Payees[key] with { Identification = "ATTACKER-ACCOUNT" };
+        _bank.Submits.Enqueue(_ => new BankResult(BankOutcome.Settled, "vrp-1", null));
+        await Processor().RunOnceAsync(10, CancellationToken.None);
+        Assert.Equal(original, _bank.Instructions.Single().Creditor.Identification, "captured creditor");
+    }
+
+    [Test]
+    public async Task Unknown_outcome_then_payee_removed_still_resubmits_same_key()
+    {
+        var p = await Accepted();
+        _bank.Submits.Enqueue(_ => throw new BankOutcomeUnknownException("timeout"));
+        await Processor().RunOnceAsync(10, CancellationToken.None);
+        var after = await Current(p);
+        _store.Payees.Remove((Fixtures.Subject, p.Intent.PayeeId));
+        _clock.Now = after.NextAttemptAt;
+        _bank.Submits.Enqueue(_ => new BankResult(BankOutcome.Pending, "vrp-1", null));
+        await Processor().RunOnceAsync(10, CancellationToken.None);
+        Assert.Equal(PaymentStatus.Submitted, (await Current(p)).Status, "not failed after registry removal");
+        Assert.True(_bank.IdempotencyKeys.Count == 2 && _bank.IdempotencyKeys.All(k => k == p.Id), "same key resubmitted");
+    }
+
+    [Test]
+    public async Task Suspended_payee_before_first_send_fails_safely()
+    {
+        var p = await Accepted();
+        var key = (Fixtures.Subject, p.Intent.PayeeId);
+        _store.Payees[key] = _store.Payees[key] with { Status = "suspended" };
+        await Processor().RunOnceAsync(10, CancellationToken.None);
+        var done = await Current(p);
+        Assert.True(done.Status == PaymentStatus.Failed && done.Reason == "payee_unavailable", "safe failure");
+        Assert.Equal(0, _bank.Instructions.Count, "bank not called");
+    }
+
+    [Test]
+    public async Task Unparseable_201_body_counts_attempts()
+    {
+        var p = await Accepted();
+        var options = new SettlementOptions { MaxUnknownOutcomeAttempts = 2 };
+        for (var i = 0; i < 2; i++)
+        {
+            _bank.Submits.Enqueue(_ => throw new BankOutcomeUnknownException("unparseable 201"));
+            await Processor(options).RunOnceAsync(10, CancellationToken.None);
+            var current = await Current(p);
+            _clock.Now = current.NextAttemptAt;
+        }
+        var done = await Current(p);
+        Assert.True(done.Status == PaymentStatus.Failed && done.Reason == "outcome_unknown", "bounded parse failures");
+    }
+
+    [Test]
+    public async Task Unexpected_exception_counts_an_attempt()
+    {
+        var p = await Accepted();
+        _bank.Submits.Enqueue(_ => throw new InvalidOperationException("bug"));
+        await Processor().RunOnceAsync(10, CancellationToken.None);
+        var after = await Current(p);
+        Assert.True(after.Status == PaymentStatus.Accepted && after.Attempts == 1 && after.Reason == "internal_error", "attempt counted");
+    }
+
+    [Test]
     public async Task Transient_failures_retry_then_fail_with_receipt()
     {
         var p = await Accepted();

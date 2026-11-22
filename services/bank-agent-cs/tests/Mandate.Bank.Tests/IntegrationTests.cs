@@ -52,6 +52,9 @@ public sealed class StoreContractTests
 
         var first = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", intent, approval, CancellationToken.None);
         Assert.Equal(SubmitStatus.Accepted, first.Status, "accepted");
+        var stored = await store.GetAsync(Fixtures.Subject, first.Payment!.Id, CancellationToken.None);
+        Assert.True(stored!.Creditor is not null && stored.InitiationJson is not null, "instruction snapshot round-trip");
+        Assert.Equal("GB82WEST12345698765432", stored.Creditor!.Identification, "stored creditor");
         var replay = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", intent, approval, CancellationToken.None);
         Assert.True(replay.Status == SubmitStatus.Replayed && replay.Payment!.Id == first.Payment!.Id, "replay returns same payment");
         var conflict = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", Fixtures.Intent("9.99"), approval, CancellationToken.None);
@@ -75,6 +78,26 @@ public sealed class StoreContractTests
         Assert.Equal(0, (await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow, CancellationToken.None)).Count, "leased");
         await store.MarkPublishedAsync(outbox.Select(o => o.Id).ToList(), CancellationToken.None);
         Assert.Equal(0, (await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow.AddMinutes(5), CancellationToken.None)).Count, "published stay published");
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_PG")]
+    public async Task Postgres_mandate_change_between_evaluation_and_commit_is_not_accepted()
+    {
+        var (store, db, _) = await Fresh();
+        await using var _db = db;
+        var mirror = new RegoMirrorPolicy();
+        var policy = new CallbackPolicy(async (input, ct) =>
+        {
+            var decision = await mirror.EvaluateAsync(input, ct);
+            await store.UpsertAsync([], [Fixtures.SeededStore().Mandates.Values.Single() with { Status = "revoked" }], ct);
+            return decision;
+        });
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var service = new PaymentService(store, store, policy, new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);
+        var intent = Fixtures.Intent();
+        var result = await service.SubmitAsync(Fixtures.Caller, "run-pg-race:pay", "run-pg-race", intent,
+            FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "pg-race"), CancellationToken.None);
+        Assert.Equal(SubmitStatus.MandateUnavailable, result.Status, "commit-time mandate recheck");
     }
 
     [Test, RequiresEnv("MANDATE_TEST_PG")]

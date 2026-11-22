@@ -112,11 +112,15 @@ sequenceDiagram
   fingerprint (replay → same payment, different body → 422); the bank receives the payment id as
   `x-idempotency-key`; an approval's `jti` is a unique column, so one approval authorises one
   payment.
-* **Limits hold under concurrency.** The period limit is re-checked inside the insert
-  transaction under a row lock on the mandate. Tested with 12 concurrent submissions on Postgres.
+* **Mandate rules hold under concurrency.** Status, validity, currency, individual ceiling and
+  period limit are re-checked inside the insert transaction under a row lock on the mandate. The
+  locked period limit is the value used for the aggregate check. Tested with concurrent
+  submissions and with mandate changes between policy evaluation and commit.
 * **Unknown outcomes are not failures.** A timeout or 5xx after the request reached the bank
   marks the payment `submitted` with `outcome_unknown` and resubmits with the same idempotency
-  key; the end-to-end run demonstrated recovery from four consecutive bank 500s.
+  key. The creditor and initiation are captured when the payment is accepted, so these retries do
+  not depend on mutable registry state; the end-to-end run demonstrated recovery from four
+  consecutive bank 500s.
 * **Crash-safe workflows.** LangGraph checkpoints each step to Postgres (`durability="sync"`); a
   run waiting for a human or a bank survives restarts (tested by tearing down and rebuilding the
   process); per-run advisory locks serialise events for one run across replicas.

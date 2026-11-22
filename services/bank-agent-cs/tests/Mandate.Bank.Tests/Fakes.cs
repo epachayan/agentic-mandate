@@ -45,8 +45,14 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
                     ? new CreateOutcome(CreateStatus.Replay, _payments[existing.PaymentId])
                     : new CreateOutcome(CreateStatus.KeyConflict, null));
             }
+            if (!Mandates.TryGetValue((p.Subject, p.Intent.MandateId), out var mandate) ||
+                mandate.Status != "authorised" || mandate.Currency != p.Intent.Currency ||
+                p.Intent.AmountMinor > mandate.MaxIndividualMinor || mandate.ValidTo is { } validTo && p.CreatedAt >= validTo)
+            {
+                return Task.FromResult(new CreateOutcome(CreateStatus.MandateUnavailable, null));
+            }
             var spent = Spent(p.Subject, p.Intent.MandateId, req.PeriodStart);
-            if (spent + p.Intent.AmountMinor > req.PeriodLimitMinor)
+            if (spent + p.Intent.AmountMinor > mandate.PeriodLimitMinor)
             {
                 return Task.FromResult(new CreateOutcome(CreateStatus.PeriodLimitExceeded, null));
             }
@@ -283,6 +289,11 @@ public sealed class RegoMirrorPolicy : IPolicyEngine
     }
 }
 
+public sealed class CallbackPolicy(Func<PolicyInput, CancellationToken, Task<PolicyDecision>> evaluate) : IPolicyEngine
+{
+    public Task<PolicyDecision> EvaluateAsync(PolicyInput input, CancellationToken ct) => evaluate(input, ct);
+}
+
 public sealed class FakeApprovals : IApprovalVerifier
 {
     public Task<ApprovalCheck> VerifyAsync(string assertion, string subject, string intentHash, CancellationToken ct) =>
@@ -298,10 +309,12 @@ public sealed class ScriptedBank : IBankAdapter
     public Queue<Func<BankInstruction, BankResult>> Submits { get; } = new();
     public Queue<Func<string, BankResult>> Polls { get; } = new();
     public List<string> IdempotencyKeys { get; } = new();
+    public List<BankInstruction> Instructions { get; } = new();
 
     public Task<BankResult> SubmitAsync(BankInstruction i, CancellationToken ct)
     {
         IdempotencyKeys.Add(i.IdempotencyKey);
+        Instructions.Add(i);
         return Task.FromResult(Submits.Dequeue()(i));
     }
 

@@ -81,6 +81,7 @@ internal static class PaymentEndpoints
         SubmitStatus.Denied => ProblemResults.Problem(403, "policy_denied", "the payment is not allowed", r.Decision),
         SubmitStatus.Conflict => ProblemResults.Problem(422, "idempotency_key_reused", r.Detail!, null),
         SubmitStatus.NotFound => ProblemResults.Problem(404, "mandate_not_found", r.Detail!, r.Decision),
+        SubmitStatus.MandateUnavailable => ProblemResults.Problem(409, "mandate_unavailable", r.Detail!, null),
         SubmitStatus.Forbidden => ProblemResults.Problem(403, "subject_mismatch", r.Detail!, null),
         _ => ProblemResults.Problem(400, "invalid_request", r.Detail ?? "invalid request", null),
     };

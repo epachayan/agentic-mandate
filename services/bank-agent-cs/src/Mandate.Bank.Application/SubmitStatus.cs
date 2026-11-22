@@ -19,4 +19,5 @@ public enum SubmitStatus
     NotFound,
     Forbidden,
     Invalid,
+    MandateUnavailable,
 }

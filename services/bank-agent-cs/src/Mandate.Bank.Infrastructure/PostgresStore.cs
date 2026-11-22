@@ -77,11 +77,28 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             return new CreateOutcome(CreateStatus.Replay, await GetAsync(p.Subject, existing.PaymentId, ct));
         }
 
-        // Serialise payments on one mandate so the period-limit check below cannot be raced.
-        await Exec(conn, tx, "SELECT 1 FROM mandates WHERE subject = @s AND mandate_id = @m FOR UPDATE", ct,
-            ("s", p.Subject), ("m", p.Intent.MandateId));
+        // Serialise payments on one mandate and re-check its mutable controls at commit time.
+        await using var mandateCommand = new NpgsqlCommand("""
+            SELECT status, currency, max_individual_minor, period_limit_minor, valid_to
+            FROM mandates WHERE subject = @s AND mandate_id = @m FOR UPDATE
+            """, conn, tx);
+        mandateCommand.Parameters.AddWithValue("s", p.Subject);
+        mandateCommand.Parameters.AddWithValue("m", p.Intent.MandateId);
+        await using var mandateReader = await mandateCommand.ExecuteReaderAsync(ct);
+        if (!await mandateReader.ReadAsync(ct) ||
+            mandateReader.GetString(0) != "authorised" ||
+            mandateReader.GetString(1) != p.Intent.Currency ||
+            p.Intent.AmountMinor > mandateReader.GetInt64(2) ||
+            (!mandateReader.IsDBNull(4) && p.CreatedAt >= mandateReader.GetFieldValue<DateTimeOffset>(4)))
+        {
+            await mandateReader.DisposeAsync();
+            await tx.RollbackAsync(ct);
+            return new CreateOutcome(CreateStatus.MandateUnavailable, null);
+        }
+        var periodLimitMinor = mandateReader.GetInt64(3);
+        await mandateReader.DisposeAsync();
         var spent = await SpentAsync(conn, tx, p.Subject, p.Intent.MandateId, req.PeriodStart, ct);
-        if (spent + p.Intent.AmountMinor > req.PeriodLimitMinor)
+        if (spent + p.Intent.AmountMinor > periodLimitMinor)
         {
             await tx.RollbackAsync(ct);
             return new CreateOutcome(CreateStatus.PeriodLimitExceeded, null);
@@ -106,14 +123,20 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO payments (id, subject, client_reference, intent, intent_hash, amount_minor, currency, mandate_id, payee_id,
                 end_to_end_id, approval_jti, status, attempts, next_attempt_at, created_at, updated_at, version,
-                delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion)
-            VALUES (@id, @s, @cr, @intent, @ih, @amt, @cur, @m, @payee, @e2e, @jti, @st, 0, @next, @now, @now, 0, @ds, @ps, @dh, @dp, @aa)
+                delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion,
+                creditor_scheme, creditor_identification, creditor_name, initiation)
+            VALUES (@id, @s, @cr, @intent, @ih, @amt, @cur, @m, @payee, @e2e, @jti, @st, 0, @next, @now, @now, 0, @ds, @ps, @dh, @dp, @aa,
+                @cs, @ci, @cn, @initiation)
             """, conn, tx);
         cmd.Parameters.AddWithValue("ds", (object?)p.DelegationSerial ?? DBNull.Value);
         cmd.Parameters.AddWithValue("ps", (object?)p.ParentSerial ?? DBNull.Value);
         cmd.Parameters.AddWithValue("dh", (object?)p.DelegationHeader ?? DBNull.Value);
         cmd.Parameters.AddWithValue("dp", (object?)p.DelegationPeer ?? DBNull.Value);
         cmd.Parameters.AddWithValue("aa", (object?)p.ApprovalAssertion ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("cs", (object?)p.Creditor?.SchemeName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("ci", (object?)p.Creditor?.Identification ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("cn", (object?)p.Creditor?.Name ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("initiation", (object?)p.InitiationJson ?? DBNull.Value);
         cmd.Parameters.AddWithValue("id", p.Id);
         cmd.Parameters.AddWithValue("s", p.Subject);
         cmd.Parameters.AddWithValue("cr", p.ClientReference);
@@ -133,7 +156,8 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
 
     private const string PaymentColumns =
         "id, subject, client_reference, intent, intent_hash, end_to_end_id, approval_jti, status, bank_payment_id, reason, attempts, next_attempt_at, created_at, updated_at, receipt, version, " +
-        "delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion";
+        "delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion, " +
+        "creditor_scheme, creditor_identification, creditor_name, initiation";
 
     private static Payment ReadPayment(NpgsqlDataReader r) => new()
     {
@@ -158,6 +182,8 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         DelegationHeader = r.IsDBNull(18) ? null : r.GetString(18),
         DelegationPeer = r.IsDBNull(19) ? null : r.GetString(19),
         ApprovalAssertion = r.IsDBNull(20) ? null : r.GetString(20),
+        Creditor = r.IsDBNull(21) || r.IsDBNull(22) || r.IsDBNull(23) ? null : new CreditorSnapshot(r.GetString(21), r.GetString(22), r.GetString(23)),
+        InitiationJson = r.IsDBNull(24) ? null : r.GetString(24),
     };
 
     public async Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)

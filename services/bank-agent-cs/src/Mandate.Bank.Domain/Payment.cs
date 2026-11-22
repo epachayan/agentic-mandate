@@ -52,6 +52,8 @@ public sealed record Payment
     public required PaymentIntent Intent { get; init; }
     public required string IntentHash { get; init; }
     public required string EndToEndId { get; init; }
+    public CreditorSnapshot? Creditor { get; init; }
+    public string? InitiationJson { get; init; }
     public string? ApprovalJti { get; init; }
     public PaymentStatus Status { get; init; }
     public string? BankPaymentId { get; init; }
@@ -79,7 +81,27 @@ public sealed record Payment
         [PaymentStatus.Submitted] = [PaymentStatus.Settled, PaymentStatus.Rejected, PaymentStatus.Failed],
     };
 
-    public static Payment NewAccepted(string subject, string clientReference, PaymentIntent intent, string? approvalJti, DateTimeOffset now) => new()
+    public static Payment NewAccepted(string subject, string clientReference, PaymentIntent intent, string? approvalJti,
+        Payee payee, MandateConsent mandate, DateTimeOffset now) => new()
+    {
+        Id = Ids.New("pay_"),
+        Subject = subject,
+        ClientReference = clientReference,
+        Intent = intent,
+        IntentHash = intent.Hash(),
+        EndToEndId = Ids.EndToEnd(),
+        Creditor = new CreditorSnapshot(payee.SchemeName, payee.Identification, payee.DisplayName),
+        InitiationJson = mandate.InitiationJson,
+        ApprovalJti = approvalJti,
+        Status = PaymentStatus.Accepted,
+        NextAttemptAt = now,
+        CreatedAt = now,
+        UpdatedAt = now,
+    };
+
+    /// <summary>Creates a legacy payment without an instruction snapshot.</summary>
+    public static Payment NewAccepted(string subject, string clientReference, PaymentIntent intent, string? approvalJti,
+        DateTimeOffset now) => new()
     {
         Id = Ids.New("pay_"),
         Subject = subject,
