@@ -293,3 +293,23 @@ dotnet format for C#. Rejected: a rewrite of the verifier per language into a sh
 form (the three independent implementations are the point of the differential test), and
 standards changes (C2SP checkpoints, RFC 8785 audit hashing) in the same branch, which go to a
 later branch so the refactor stays checkable as a pure refactor.
+
+*D31 (fix, owner 2026-11-22). Code, not the model, decides amount, currency and whether to ask.*
+Three checks between the model and the money were weaker than docs/security.md claimed. The
+"amount must be printed" check accepted any number in the email, so a hallucinated or injected
+"2026" or "20" (from "Oct 2026", "Due 20 Nov") passed; a missing currency defaulted to INR; and any
+sender's email naming a registered biller could be paid without a prompt when the payment was
+small and the payee known. Now the amount must sit next to a rupee mark (before it, or "INR" or
+"rupees" after it, not as the tail of a word); the currency is read in code from the amount text,
+and a bill with no rupee mark, or whose model-reported currency disagrees, is dropped; and when
+policy would pay without asking, the orchestrator asks anyway unless the sender's registrable
+domain label is the payee's own (a word of its registered name or an alias, or an alias written as
+one word). The orchestrator can only add an approval; the bank's policy still decides. Accepted
+cost: a bill the user forwards from their own address always needs one tap to approve (owner's
+choice). Limits: the From header is not authenticated (the gateway does not check DKIM), so a
+spoofed sender can still be auto-paid below the limit; the payee is still registered and the
+mandate's limits still hold. The label rule has no public-suffix list; it knows the common
+second-level suffixes (co.in, gov.uk and similar). Rejected: matching any token of the domain
+(look-alikes such as bescom-billing.example would pass) and binding senders to payees in the bank
+registry (the registry has no sender data today; a later item).
+

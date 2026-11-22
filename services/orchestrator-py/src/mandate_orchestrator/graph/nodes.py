@@ -67,9 +67,14 @@ async def find_bill(state: RunState, runtime: Runtime[Deps]) -> Command:
         if not rules.amount_appears_in(amount, msg.get("text", "") + " " + msg.get("subject", "")):
             log.warning("extracted amount not printed in email; discarding", run_id=state["run_id"], message_id=hit["id"])
             continue
+        # The currency is read from the amount text in code, never defaulted (ADR D31).
+        currency = rules.currency_of(ex.amount_text)
+        if currency is None or (ex.currency and ex.currency.upper() != currency):
+            log.warning("bill currency missing or ambiguous; discarding", run_id=state["run_id"], message_id=hit["id"])
+            continue
         candidates.append({"message_id": hit["id"], "from": msg.get("from", ""), "subject": msg.get("subject", ""),
                            "received_at": msg.get("received_at", ""), "biller_name": ex.biller_name, "amount": amount,
-                           "currency": (ex.currency or "INR").upper(), "due_date": ex.due_date, "period": ex.billing_period})
+                           "currency": currency, "due_date": ex.due_date, "period": ex.billing_period})
     if not candidates:
         return _end_with("I couldn't find a recent bill in your inbox. Forward it to your Gmail or tell me which biller.", "no_bill")
     candidates.sort(key=lambda c: c["received_at"], reverse=True)
@@ -97,7 +102,8 @@ async def choose_payee(state: RunState, runtime: Runtime[Deps]) -> Command:
             deleg = await dlg.ensure_payment(state, d, intent.to_dict())
         except TrustFailure:
             return _end_with(TRUST_DOWN, "trust_unavailable")
-        return Command(update={"bill": c, "payee": m.payee, "mandate_id": mandate["mandate_id"],
+        bill = {**c, "sender_verified": rules.sender_matches(c["from"], m.payee)}
+        return Command(update={"bill": bill, "payee": m.payee, "mandate_id": mandate["mandate_id"],
                                "intent": intent.to_dict(), "intent_hash": intent.hash(), **deleg}, goto="evaluate")
     names = ", ".join(sorted({c["biller_name"] for c in state["bill"]["candidates"]}))
     return _end_with(f"I found a bill from {names}, but that biller isn't a payee you've registered with your bank. "
@@ -110,6 +116,12 @@ async def evaluate(state: RunState, runtime: Runtime[Deps]) -> Command:
     ev = await d.bank.evaluate(token, state["intent"], **dlg.delegation_headers(dlg.payment_header(state)))
     if ev.get("intent_hash") != state["intent_hash"]:
         raise RuntimeError("bank agent computed a different intent hash")  # contract drift: stop, do not pay
+    if ev["allow"] and not (state.get("bill") or {}).get("sender_verified", False):
+        # Policy would pay without asking, but the email did not come from the payee's own domain
+        # (a forwarded bill, a look-alike or an unknown sender). The orchestrator may add an
+        # approval, never remove one (ADR D31).
+        ev = {**ev, "reasons": [*ev.get("reasons", []), "sender_not_verified"]}
+        return Command(update={"evaluation": ev}, goto="request_approval")
     if ev["allow"]:
         return Command(update={"evaluation": ev}, goto="submit_payment")
     if ev["require_approval"]:

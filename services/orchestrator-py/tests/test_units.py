@@ -46,6 +46,44 @@ def test_amount_must_be_printed():
     assert not rules.amount_appears_in("14500.00", "Your bill is Rs.1,450.00 due soon")
 
 
+@pytest.mark.parametrize("amount,text", [
+    ("2026.00", "Your bill for Oct 2026 is Rs. 1,450.00. Due 20 Nov."),   # a year
+    ("20.00", "Your bill for Oct 2026 is Rs. 1,450.00. Due 20 Nov."),     # a day of the month
+    ("7712345.00", "Consumer no: 7712345. Amount due: Rs. 1,450.00"),    # an account number
+    ("2026.00", "Thank you for staying with us in yours 2026"),          # "rs" inside a word
+    ("1450.00", "Amount due: EUR 1,450.00"),                              # another currency
+])
+def test_amount_must_be_printed_as_money(amount, text):
+    assert not rules.amount_appears_in(amount, text)
+
+
+@pytest.mark.parametrize("text", ["Rs. 1,450.00", "Rs.1450", "₹ 1,450.00", "INR 1450.00", "1,450.00 INR", "1450 rupees"])
+def test_amount_next_to_a_rupee_mark_counts(text):
+    assert rules.amount_appears_in("1450.00", f"Amount due: {text} by 20 Nov")
+
+
+@pytest.mark.parametrize("text,want", [("Rs. 1,450.00", "INR"), ("₹ 99", "INR"), ("1,450.00 INR", "INR"),
+                                       ("EUR 1,450.00", None), ("$12.00", None), ("1,450.00", None), ("", None), (None, None)])
+def test_currency_is_read_from_the_amount_text(text, want):
+    assert rules.currency_of(text) == want
+
+
+BESCOM = {"payee_id": "payee-bescom", "display_name": "BESCOM", "aliases": ["bescom", "bangalore electricity"]}
+
+
+@pytest.mark.parametrize("sender,want", [
+    ("BESCOM Billing <bills@bescom.example>", True),
+    ("ebill@mail.bescom.co.in", True),
+    ("noreply@bangaloreelectricity.in", True),            # an alias written as one word
+    ("Me <me@gmail.com>", False),                         # a bill the user forwarded
+    ("billing@bescom-billing.example", False),            # look-alike domain
+    ("x@bescom.attacker.example", False),                 # payee name as a subdomain
+    ("BESCOM", False),                                    # no address at all
+])
+def test_sender_must_be_the_payees_domain(sender, want):
+    assert rules.sender_matches(sender, BESCOM) is want
+
+
 def test_payee_matching_refuses_ties_and_strangers():
     payees = [{"payee_id": "a", "display_name": "BESCOM", "aliases": ["bescom"]},
               {"payee_id": "b", "display_name": "Airtel Broadband", "aliases": ["airtel"]}]
