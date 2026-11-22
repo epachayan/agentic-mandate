@@ -79,6 +79,10 @@ public interface IPolicyEngine
 
 public sealed record ApprovalCheck(bool Valid, string? Jti, string? Reason)
 {
+    /// <summary>The payee text the user saw, from the assertion's display claim (ADR D30). A valid
+    /// check always carries it; the payment service compares it with the registry payee.</summary>
+    public ApprovalDisplay? Display { get; init; }
+
     public static ApprovalCheck Invalid(string reason) => new(false, null, reason);
 }
 

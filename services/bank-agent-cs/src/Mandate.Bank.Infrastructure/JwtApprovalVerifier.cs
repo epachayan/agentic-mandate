@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Mandate.Bank.Application;
+using Mandate.Bank.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -60,6 +61,22 @@ public sealed class JwtApprovalVerifier(JwksCache keys, string issuer, string au
         {
             return ApprovalCheck.Invalid("missing_jti");
         }
-        return new ApprovalCheck(true, token.Id, null);
+        if (ReadDisplay(token) is not { } display)
+        {
+            return ApprovalCheck.Invalid("display_missing");
+        }
+        return new ApprovalCheck(true, token.Id, null) { Display = display };
+    }
+
+    // The display claim is an object of two strings: what the prompt showed (ADR D30).
+    private static ApprovalDisplay? ReadDisplay(JsonWebToken token)
+    {
+        if (!token.TryGetPayloadValue<JsonElement>("display", out var d) || d.ValueKind != JsonValueKind.Object ||
+            !d.TryGetProperty("payee_name", out var name) || name.ValueKind != JsonValueKind.String ||
+            !d.TryGetProperty("masked_account", out var masked) || masked.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+        return new ApprovalDisplay(name.GetString()!, masked.GetString()!);
     }
 }

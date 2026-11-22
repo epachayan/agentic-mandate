@@ -47,6 +47,11 @@ public sealed partial class PaymentService(
         var approval = approvalAssertion is null
             ? null
             : await approvals.VerifyAsync(approvalAssertion, caller.Subject, intentHash, ct);
+        if (approval is { Valid: true } && (payee is null || approval.Display is null || !approval.Display.Matches(payee)))
+        {
+            // The user approved a prompt naming another payee than the one being paid (ADR D30).
+            approval = ApprovalCheck.Invalid("display_mismatch");
+        }
         if (approval is { Valid: false })
         {
             log.LogWarning("approval assertion rejected: {Reason}", approval.Reason);
