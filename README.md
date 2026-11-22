@@ -55,6 +55,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 | [docs/security.md](docs/security.md) | Threat model: each threat, its control, and the test that proves it |
 | [docs/decisions.md](docs/decisions.md) | Why it is built this way and what was traded away |
 | [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf)) |
+| [docs/roadmap.md](docs/roadmap.md) | What comes next: standards alignment, operations, the public release checklist |
 | [docs/demo.md](docs/demo.md) | Rogue-agent containment demo: the script, what it proves and what it does not |
 | [docs/trust-layer/](docs/trust-layer/README.md) | Agent Trust Layer index: the report and the contracts |
 | [contracts/evidence.md](contracts/evidence.md) | The dispute evidence bundle and how [`tools/mandate-verify`](tools/mandate-verify) checks it offline |
@@ -173,5 +174,7 @@ See [docs/security.md](docs/security.md) for residual risks.
 ## Contributing, security and licence
 
 - Contributions: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Rules for AI coding agents working in this repository: [AGENTS.md](AGENTS.md) (read by Codex
+  directly; [CLAUDE.md](CLAUDE.md) imports it for Claude Code)
 - Reporting vulnerabilities: [SECURITY.md](SECURITY.md) (privately, not through issues)
 - Licence: [MIT](LICENSE). Copyright (c) 2026 Nitin Stephen Koshy.
