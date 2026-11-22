@@ -143,7 +143,7 @@ Problem responses are RFC 9457 with `type` `https://errors.mandate.internal/<nam
 | `POST /v1/revocations` | scope `delegations:revoke` or `delegations:revoke_any` | `Idempotency-Key` required |
 | `GET /v1/revocations` | mTLS allow-list only | signed revocation list (section 8) |
 | `GET /v1/audit/checkpoint` | mTLS allow-list only | signed checkpoint (section 9) |
-| `GET /v1/audit/proof?serial=` | mTLS allow-list only | audit segment from the first issuance of the serials to the head, with a checkpoint over its last entry (`contracts/evidence.md`) |
+| `GET /v1/audit/proof?serial=` | mTLS allow-list only | audit segment from the first issuance (`issue` or `renew` entry, outcome `ok`) of the serials to the head, with a checkpoint over its last entry (`contracts/evidence.md`) |
 | `GET /.well-known/trust-bundle.pem` | mTLS allow-list only | root and intermediates, PEM |
 | `GET /.well-known/jwks.json` | mTLS allow-list only | keys signing revocation lists and checkpoints |
 

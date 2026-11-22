@@ -525,7 +525,7 @@ func (p *Postgres) Audit(ctx context.Context) ([]audit.Entry, error) {
 // AuditFirstIssue implements AuditLog.
 func (p *Postgres) AuditFirstIssue(ctx context.Context, serials []string) (int64, error) {
 	var seq *int64
-	err := p.pool.QueryRow(ctx, `SELECT min(seq) FROM audit_log WHERE action = 'issue' AND outcome = 'ok' AND serial = ANY($1)`, serials).Scan(&seq)
+	err := p.pool.QueryRow(ctx, `SELECT min(seq) FROM audit_log WHERE action IN ('issue', 'renew') AND outcome = 'ok' AND serial = ANY($1)`, serials).Scan(&seq)
 	if err != nil || seq == nil {
 		return 0, err
 	}

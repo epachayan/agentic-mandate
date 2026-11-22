@@ -145,7 +145,8 @@ type AuditLog interface {
 	Audit(ctx context.Context) ([]audit.Entry, error)
 	// AuditHead returns the last sequence number and hash.
 	AuditHead(ctx context.Context) (int64, []byte, error)
-	// AuditFirstIssue returns the lowest seq of an ok issue entry for any of serials (0 if none).
+	// AuditFirstIssue returns the lowest seq of an ok issue or renew entry for any of serials (0 if
+	// none). A renewal issues a new certificate, so it is that certificate's issuance.
 	AuditFirstIssue(ctx context.Context, serials []string) (int64, error)
 	// AuditFrom returns the entries with seq >= from, in order, at most limit+1 of them.
 	AuditFrom(ctx context.Context, from int64, limit int) ([]audit.Entry, error)
