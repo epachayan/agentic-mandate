@@ -81,6 +81,7 @@ spec:
             - { name: Bank__VrpTransportCertFile, value: /secrets/obwac/cert.pem }
             - { name: Bank__VrpTransportKeyFile, value: /secrets/obwac/key.pem }
             - { name: Bank__OpaUrl, value: "http://127.0.0.1:8181/" }
+            - { name: Bank__NatsCredsFile, value: /secrets/nats/bank-agent.creds }  # ADR D33
             - { name: DELEGATION_TRUST_BUNDLE_FILE, value: /secrets/delegation/bundle.pem }
             - { name: DELEGATION_REVOCATION_URL, value: "https://trust-authority.mandate.svc:8443/v1/revocations" }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
@@ -110,6 +111,7 @@ spec:
               - secret: { name: delegation-trust-bundle, items: [{ key: bundle.pem, path: delegation/bundle.pem }] }
               - secret: { name: bank-agent-obseal, items: [{ key: key.pem, path: obseal/key.pem }] }
               - secret: { name: bank-agent-obwac, items: [{ key: cert.pem, path: obwac/cert.pem }, { key: key.pem, path: obwac/key.pem }] }
+              - secret: { name: bank-agent-nats, items: [{ key: creds, path: nats/bank-agent.creds }] }
 ---
 apiVersion: v1
 kind: Service

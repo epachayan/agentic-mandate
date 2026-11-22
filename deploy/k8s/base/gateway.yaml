@@ -63,6 +63,8 @@ spec:
             - { name: APPROVAL_SIGNING_KEY_FILE, value: /secrets/approval/key.pem }
             - { name: WHATSAPP_APP_SECRET_FILE, value: /secrets/whatsapp/app-secret }
             - { name: WHATSAPP_ACCESS_TOKEN_FILE, value: /secrets/whatsapp/access-token }
+            - { name: WHATSAPP_VERIFY_TOKEN_FILE, value: /secrets/whatsapp/verify-token }
+            - { name: NATS_CREDS, value: /secrets/nats/gateway.creds }  # a path: the creds file itself (ADR D33)
             - { name: GOOGLE_CLIENT_SECRET_FILE, value: /secrets/google/client-secret }
             - { name: SMTP_PASSWORD_FILE, value: /secrets/smtp/password }
             - { name: CREDENTIAL_KEKS_FILE, value: /secrets/kek/keys }
@@ -88,11 +90,12 @@ spec:
           projected:
             sources:  # populated by External Secrets Operator from the cloud secret manager / KMS
               - secret: { name: gateway-approval-key, items: [{ key: key.pem, path: approval/key.pem }] }
-              - secret: { name: gateway-whatsapp, items: [{ key: app-secret, path: whatsapp/app-secret }, { key: access-token, path: whatsapp/access-token }] }
+              - secret: { name: gateway-whatsapp, items: [{ key: app-secret, path: whatsapp/app-secret }, { key: access-token, path: whatsapp/access-token }, { key: verify-token, path: whatsapp/verify-token }] }
               - secret: { name: gateway-google, items: [{ key: client-secret, path: google/client-secret }] }
               - secret: { name: gateway-smtp, items: [{ key: password, path: smtp/password }] }
               - secret: { name: gateway-kek, items: [{ key: keys, path: kek/keys }] }
               - secret: { name: delegation-trust-bundle, items: [{ key: bundle.pem, path: delegation/bundle.pem }] }
+              - secret: { name: gateway-nats, items: [{ key: creds, path: nats/gateway.creds }] }
 ---
 apiVersion: v1
 kind: Service

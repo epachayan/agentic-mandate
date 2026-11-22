@@ -68,6 +68,7 @@ spec:
             - { name: INTERMEDIATE_KEY_FILE, value: /secrets/intermediate/key.pem }
             - { name: TRUST_BUNDLE_FILE, value: /secrets/bundle/bundle.pem }
             - { name: SIGNING_KEY_FILE, value: /secrets/signing/key.pem }
+            - { name: NATS_CREDS_FILE, value: /secrets/nats/trust-authority.creds }  # ADR D33
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
             - { name: OTEL_EXPORTER_OTLP_INSECURE, value: "true" }
           envFrom:
@@ -92,6 +93,7 @@ spec:
               - secret: { name: trust-intermediate, items: [{ key: cert.pem, path: intermediate/cert.pem }, { key: key.pem, path: intermediate/key.pem }] }
               - secret: { name: delegation-trust-bundle, items: [{ key: bundle.pem, path: bundle/bundle.pem }] }
               - secret: { name: trust-signing-key, items: [{ key: key.pem, path: signing/key.pem }] }
+              - secret: { name: trust-authority-nats, items: [{ key: creds, path: nats/trust-authority.creds }] }
 ---
 apiVersion: v1
 kind: Service

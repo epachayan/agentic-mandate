@@ -106,6 +106,17 @@ A failure means the log behind the newer head is not an extension of the older o
 `tools/mandate-verify` (docs/demo.md shows the call). The orchestrator is refused
 (`evidence_operator_only`). Each export is logged by the bank with operator, peer and subject.
 
+### Production settings
+Start-up refuses insecure settings with an error naming each one (docs/security.md "Production
+start-up refusals", ADR D33); a crash-looping pod after a config change usually means one of these:
+* Postgres URLs carry `sslmode=verify-full` (Go and Python) or `SSL Mode=VerifyFull` (bank), with
+  the database CA available to the pod.
+* NATS URLs are `tls://` and each service mounts its own creds file from the `<service>-nats`
+  Secret (key `creds`).
+* Environment names are exact: `production`, `staging` or `dev` (`TRUST_ENV`, `MANDATE_ENV`) and
+  `Production`, `Staging`, `Development` or `Test` (`ASPNETCORE_ENVIRONMENT`).
+* The bank's `/v1` API answers only on the internal mTLS port (8443); 8080 serves health only.
+
 ### Database migrations
 Each service ships `migrate` as a command and a PreSync Job; migrations run under an advisory
 lock, are forward-only, and must be backward compatible with the running version (expand →

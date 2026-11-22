@@ -31,6 +31,7 @@ public static class BankApp
         builder.Configuration.AddEnvironmentVariables();
         var opts = builder.Configuration.GetSection("Bank").Get<BankOptions>() ?? new BankOptions();
         builder.Services.AddSingleton(opts);
+        ProductionSettings.Validate(opts, builder.Configuration, builder.Environment);
         var delegation = DelegationOptions.From(builder.Configuration);
         delegation.Validate(builder.Environment);
         builder.Services.AddSingleton(delegation);
@@ -51,6 +52,10 @@ public static class BankApp
 
         var app = builder.Build();
         app.UseExceptionHandler();
+        if (!app.Environment.IsEnvironment("Test"))
+        {
+            app.Use(InternalPortOnly.Middleware(new Uri(opts.InternalUrl).Port)); // tests bind one URL of their own
+        }
         app.UseAuthentication();
         app.UseAuthorization();
         Endpoints.Map(app);

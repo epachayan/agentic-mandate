@@ -30,6 +30,16 @@ zone spreading, HPA on CPU (gateway, bank agent), KEDA on JetStream consumer lag
 default-deny NetworkPolicies, restricted pod security (non-root, read-only root FS, no
 capabilities), secrets as projected files, migrations as Argo CD PreSync Jobs.
 
+Production start-up refuses plaintext transport (ADR D33, docs/security.md). The overlay uses
+`tls://` NATS URLs; provision, besides the secrets the manifests already name:
+* `gateway-nats`, `orchestrator-nats`, `bank-agent-nats`, `trust-authority-nats`: key `creds`, the
+  service's NATS credentials file.
+* `gateway-whatsapp`: key `verify-token` next to `app-secret` and `access-token` (the webhook
+  verify token is no longer a ConfigMap literal).
+* `gateway-db`, `trust-authority-db`, `orchestrator-secrets`: `DATABASE_URL` /
+  `MANDATE_DATABASE_URL` with `sslmode=verify-full` (and `sslrootcert` when the CA is not in the
+  system store); `bank-agent-db`: `ConnectionStrings__Bank` with `SSL Mode=VerifyFull`.
+
 No secret values live in these manifests. Provision them with External Secrets / KMS; see
 `docs/operations.md` for key rotation and `docs/design.md` §11 for the topology.
 

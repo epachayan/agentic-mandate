@@ -344,3 +344,27 @@ re-checks the mandate's status, validity, currency and ceilings, and uses the lo
 so policy evaluation cannot race a revocation or limit reduction. Rejected: re-reading the live
 registry for uncertain retries, because mutable data must not change or strand an instruction that
 may already have reached the bank.
+
+*D33 (security review, owner 2026-11-23). Production refuses plaintext transport and unknown
+environments.* Invariant 6 said production start-up refuses insecure settings, but each service
+checked only some of them: the trust authority refused the literal `sslmode=disable` and nothing
+else (an absent sslmode means `prefer`, which falls back to plaintext), no service refused
+plaintext NATS, the gateway ran its production checks only for the exact value `production` (so
+staging and a typo got none), the bank accepted any SvidMode other than `files` and then served its
+internal listener in plain HTTP, its `/v1` API also answered on the plain health port, and a bank
+replica without a receipt key or bank adapter started and silently never settled. Now every
+service applies the same rules in production and staging (docs/security.md "Production start-up
+refusals"): R1 the environment is an allow-list, R2 Postgres must verify the server certificate
+(verify-full or verify-ca, parsed as a URL or key=value string, never by substring), R3 every NATS
+server is tls:// and a credentials file is set, R4 identity, mail, bank and service endpoints are
+https, R5 no authenticated API listens in plaintext. The Go checks live once in
+`libs/go/prodconfig` (D28). The bank serves `/v1` only when the connection's local port is the
+internal port; the Host header is not used because the caller controls it. Its `migrate` command
+no longer builds the whole host, so the migration Job needs only the database secret (it could not
+start in Production before, because the Job has no DELEGATION_MODE). The orchestrator's
+`MANDATE_NAME_FILE` now wins over `MANDATE_NAME`, as documented. Consequences: operators must run
+NATS with TLS and per-service creds, give Postgres URLs `sslmode=verify-full` with the CA, and
+mount the WhatsApp verify token from a Secret; the production overlay does this. Dev and test keep
+plaintext so the e2e journey runs unchanged. Rejected: applying the refusals to production only
+(staging holds real-looking tokens and is where a misconfiguration should be found first), and
+matching the bank's port with `RequireHost` (it matches the Host header).
