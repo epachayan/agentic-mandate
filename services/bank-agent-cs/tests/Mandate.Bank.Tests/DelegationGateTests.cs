@@ -25,7 +25,7 @@ public sealed class DelegationGateTests
 
     private static Fixture Load()
     {
-        var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Paths.Contracts, "testdata", "delegation-vectors.json"))).RootElement;
+        var doc = JsonElement.Parse(File.ReadAllText(Path.Combine(Paths.Contracts, "testdata", "delegation-vectors.json")));
         var vectors = doc.GetProperty("vectors").EnumerateArray().ToDictionary(v => v.GetProperty("id").GetString()!, v => v);
         var ok = vectors["accept_payment"];
         return new Fixture(doc.GetProperty("trust_bundle_pem").GetString()!, DateTimeOffset.FromUnixTimeSeconds(ok.GetProperty("now").GetInt64()),
@@ -243,7 +243,7 @@ public sealed class DelegationGateTests
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Headers.Add("Idempotency-Key", "run-1:payment");
         var resp = await http.SendAsync(req);
-        var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement;
+        var body = JsonElement.Parse(await resp.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode, "no delegation in enforce");
         Assert.True(body.GetProperty("reasons")[0].GetString() == "delegation_missing", "reason");
         using var payees = new HttpRequestMessage(HttpMethod.Get, "/v1/payees");

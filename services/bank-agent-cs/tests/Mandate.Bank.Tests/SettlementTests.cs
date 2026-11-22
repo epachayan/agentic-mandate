@@ -38,7 +38,7 @@ public sealed class SettlementTests : IDisposable
 
     private async Task<Payment> Current(Payment p) => (await _store.GetAsync(p.Subject, p.Id, CancellationToken.None))!;
 
-    private List<JsonElement> Events() => _store.Outbox.Select(m => JsonDocument.Parse(m.Payload).RootElement.GetProperty("data")).ToList();
+    private List<JsonElement> Events() => _store.Outbox.Select(m => JsonElement.Parse(m.Payload).GetProperty("data")).ToList();
 
     [Test]
     public async Task Immediate_settlement_emits_signed_receipt()

@@ -34,7 +34,7 @@ public sealed class InteropTests
     [Test]
     public async Task Go_approval_assertion_verifies_in_dotnet()
     {
-        var evt = JsonDocument.Parse(File.ReadAllText(Generated("gateway-approval_decided.json"))).RootElement.GetProperty("data");
+        var evt = JsonElement.Parse(File.ReadAllText(Generated("gateway-approval_decided.json"))).GetProperty("data");
         var assertion = evt.GetProperty("assertion").GetString()!;
         var subject = evt.GetProperty("subject").GetString()!;
         var hash = evt.GetProperty("intent_hash").GetString()!;
@@ -146,11 +146,11 @@ public sealed class VrpAdapterTests
             ValidTypes = null,
         });
         Assert.True(v.IsValid, "detached JWS verifies over exact body: " + v.Exception?.Message);
-        var header = JsonDocument.Parse(Base64UrlEncoder.Decode(parts[0])).RootElement;
+        var header = JsonElement.Parse(Base64UrlEncoder.Decode(parts[0]));
         Assert.Equal(3, header.GetProperty("crit").GetArrayLength(), "crit headers");
         Assert.Equal("seal-1", header.GetProperty("kid").GetString(), "kid");
 
-        var body = JsonDocument.Parse(payBody).RootElement.GetProperty("Data");
+        var body = JsonElement.Parse(payBody).GetProperty("Data");
         Assert.Equal("vrp-1", body.GetProperty("ConsentId").GetString(), "consent");
         Assert.Equal("1450.00", body.GetProperty("Instruction").GetProperty("InstructedAmount").GetProperty("Amount").GetString(), "amount as string");
         Assert.Equal("y", body.GetProperty("Initiation").GetProperty("DebtorAccount").GetProperty("Identification").GetString(), "initiation echoed");

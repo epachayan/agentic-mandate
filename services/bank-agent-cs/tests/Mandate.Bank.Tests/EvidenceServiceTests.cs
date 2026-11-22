@@ -9,7 +9,7 @@ namespace Mandate.Bank.Tests;
 public sealed class EvidenceServiceTests
 {
     private static readonly DateTimeOffset Start = new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
-    private static readonly JsonElement ProofWithInclusion = JsonDocument.Parse("""{"entries":[],"checkpoint":"x","inclusion":{"leaf_index":0}}""").RootElement;
+    private static readonly JsonElement ProofWithInclusion = JsonElement.Parse("""{"entries":[],"checkpoint":"x","inclusion":{"leaf_index":0}}""");
 
     /// <summary>Answers with a scripted result and records what it was asked for.</summary>
     private sealed class FakeTrustAuthority(Func<AuditProofResult> answer) : ITrustAuthorityClient
@@ -93,7 +93,7 @@ public sealed class EvidenceServiceTests
         var down = await new EvidenceService(store, new FakeTrustAuthority(() => AuditProofResult.Failed("trust authority answered 503")))
             .ExportAsync(Fixtures.Subject, p.Id, CancellationToken.None);
         Assert.True(down.Status == EvidenceStatus.AuditProofUnavailable && down.Detail == "trust authority answered 503", "trust authority down");
-        var noInclusion = JsonDocument.Parse("""{"entries":[],"checkpoint":"x"}""").RootElement;
+        var noInclusion = JsonElement.Parse("""{"entries":[],"checkpoint":"x"}""");
         var v1 = await new EvidenceService(store, new FakeTrustAuthority(() => AuditProofResult.Of(noInclusion)))
             .ExportAsync(Fixtures.Subject, p.Id, CancellationToken.None);
         Assert.True(v1.Status == EvidenceStatus.AuditProofUnavailable && v1.Detail == "the trust authority returned no inclusion proof",

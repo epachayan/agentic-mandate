@@ -1,0 +1,10 @@
+# gitleaks: the default rules, plus one narrow exception.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic token subjects (UUIDs) in the delegation golden vectors; test data, not credentials"
+condition = "AND"
+paths = ['''^contracts/testdata/delegation-vectors\.json$''']
+regexTarget = "line"
+regexes = ['''"token_sub": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"''']

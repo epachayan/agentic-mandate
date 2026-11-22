@@ -33,7 +33,7 @@ public sealed class EvidenceTests
             .RunOnceAsync(10, CancellationToken.None);
         var done = (await store.GetAsync(Fixtures.Subject, r.Payment!.Id, CancellationToken.None))!;
         Assert.True(done.Receipt is not null, "settled with a receipt");
-        var payload = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(done.Receipt!.Split('.')[1])).RootElement;
+        var payload = JsonElement.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(done.Receipt!.Split('.')[1]));
         Assert.Equal(assertion, done.ApprovalAssertion, "the approval assertion is kept");
         return (done, payload);
     }

@@ -214,19 +214,19 @@ public sealed class ApiTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await Post(http, "/v1/payments", Token("payments:initiate", azp: "some-spa"), new { intent, client_reference = "run-1" }, "run-1:pay")).StatusCode, "non-agent client");
 
         var eval = await Post(http, "/v1/payments:evaluate", pay, new { intent });
-        var ej = JsonDocument.Parse(await eval.Content.ReadAsStringAsync()).RootElement;
+        var ej = JsonElement.Parse(await eval.Content.ReadAsStringAsync());
         Assert.True(ej.GetProperty("require_approval").GetBoolean() && ej.GetProperty("payee").GetProperty("masked_account").GetString() == "XXXXXXXX1234", "evaluate");
 
         var needs = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1" }, "run-1:pay");
         Assert.Equal(HttpStatusCode.Forbidden, needs.StatusCode, "approval required");
-        var problem = JsonDocument.Parse(await needs.Content.ReadAsStringAsync()).RootElement;
+        var problem = JsonElement.Parse(await needs.Content.ReadAsStringAsync());
         Assert.Equal("https://errors.mandate.internal/approval_required", problem.GetProperty("type").GetString(), "problem type");
         Assert.True(problem.GetProperty("reasons").EnumerateArray().Any(r => r.GetString() == "first_payment_to_payee"), "reasons extension");
 
         var hash = Fixtures.Intent().Hash();
         var accepted = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1", approval_assertion = FakeApprovals.Make(Fixtures.Subject, hash, "a1") }, "run-1:pay");
         Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode, "accepted");
-        var pj = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync()).RootElement;
+        var pj = JsonElement.Parse(await accepted.Content.ReadAsStringAsync());
         Assert.Equal(hash, pj.GetProperty("intent_hash").GetString(), "intent hash echoed");
         var replay = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1", approval_assertion = FakeApprovals.Make(Fixtures.Subject, hash, "a1") }, "run-1:pay");
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode, "replay is 200");
@@ -242,7 +242,7 @@ public sealed class ApiTests : IAsyncDisposable
 
         using var payees = new HttpRequestMessage(HttpMethod.Get, "/v1/payees");
         payees.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("payees:read"));
-        var pl = JsonDocument.Parse(await (await http.SendAsync(payees)).Content.ReadAsStringAsync()).RootElement.GetProperty("payees");
+        var pl = JsonElement.Parse(await (await http.SendAsync(payees)).Content.ReadAsStringAsync()).GetProperty("payees");
         Assert.True(pl.GetArrayLength() == 1 && !pl[0].GetRawText().Contains("50100012341234"), "only active payees, never full account");
     }
 
