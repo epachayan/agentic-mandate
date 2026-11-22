@@ -31,15 +31,61 @@ def normalize_amount(amount_text: str | None) -> str | None:
     return f"{value:.2f}"
 
 
+# An amount printed as money: a rupee mark before the number, or "INR"/"rupees" after it. Marks
+# must not be the tail of a word ("yours 2026" is not "rs 2026").
+_PRICED = re.compile(r"(?<![a-z])(?:₹|rs\.?|inr|rupees?)\s*(\d[\d,]*(?:\.\d{1,2})?)"
+                     r"|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:inr|rupees?)(?![a-z])", re.IGNORECASE)
+
+
 def amount_appears_in(amount: str, text: str) -> bool:
-    """Guard against a hallucinated amount: the normalised amount must be printed in the email."""
-    for raw in _NUMBER.findall(_CURRENCY_MARKS.sub(" ", text)):
+    """Guard against a hallucinated amount: the normalised amount must be printed in the email as
+    money, next to a currency mark. A date, year, consumer number or other bare number in the email
+    does not count (ADR D31)."""
+    for m in _PRICED.finditer(text):
+        raw = m.group(1) or m.group(2)
         try:
             if Decimal(raw.replace(",", "")).quantize(Decimal("0.01")) == Decimal(amount):
                 return True
         except InvalidOperation:
             continue
     return False
+
+
+def currency_of(amount_text: str | None) -> str | None:
+    """The currency the extracted amount text itself shows, decided in code. Only INR marks are
+    recognised; anything else (no mark, "$", "EUR") is None, so the bill is not paid (ADR D31)."""
+    if not amount_text:
+        return None
+    return "INR" if _PRICED.search(amount_text) else None
+
+
+# Second-level labels that are part of a public suffix such as co.in or gov.uk.
+_SUFFIX_SLD = {"co", "com", "net", "org", "gov", "ac", "edu", "nic", "res", "ind", "gen", "firm"}
+
+
+def _registrable_label(sender: str) -> str:
+    """The label a sender's organisation registered: "bescom" for ebill@mail.bescom.co.in."""
+    if "@" not in sender:
+        return ""
+    labels = [x for x in sender.rsplit("@", 1)[-1].strip().rstrip(">").casefold().split(".") if x]
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SUFFIX_SLD:
+        return labels[-3]
+    return labels[-2] if len(labels) >= 2 else ""
+
+
+def sender_matches(sender: str, payee: dict) -> bool:
+    """True when the email's sender domain is the payee's own: the registrable label equals a word
+    of the payee's display name or an alias, or an alias written as one word. A forwarded bill, a
+    look-alike domain (bescom-billing.example) or a free mail domain does not match, so a payment
+    from it needs a human approval (ADR D31). The From header is not authenticated (no DKIM check),
+    so this narrows auto-payment; it does not prove who sent the email."""
+    label = _registrable_label(sender)
+    if len(label) < 3:
+        return False
+    names = [payee.get("display_name", ""), *(payee.get("aliases", []) or [])]
+    words = set().union(*(_tokens(n) for n in names))
+    joined = {re.sub(r"[^\w]+", "", unicodedata.normalize("NFKC", n).casefold()) for n in names}
+    return label in words or label in joined
 
 
 def _tokens(s: str) -> set[str]:

@@ -126,6 +126,56 @@ async def test_hallucinated_or_injected_amount_is_discarded():
     assert s2["outcome"] == "no_bill"  # amount not printed in the email: refused outright
 
 
+async def test_forwarded_small_bill_needs_approval():
+    # Below the auto-approve limit, but the email came from the user's own address (forwarded),
+    # not from the payee's domain: the orchestrator asks the human first (ADR D31).
+    w = World()
+    w.gateway.mail = [{**bescom_mail("450.00"), "from": "Asha <asha@gmail.example>"}]
+    w.brain.overrides["Dear customer"] = BillExtraction(is_bill=True, biller_name="BESCOM", amount_text="Rs. 450.00", currency="INR")
+    await w.d.handle(inbound("pay my bescom bill"))
+    s = await w.state(RUN)
+    assert f"{RUN}:approval" in w.gateway.approvals and w.bank.submit_calls == []
+    assert "sender_not_verified" in s["evaluation"]["reasons"] and s["bill"]["sender_verified"] is False
+
+    await w.d.handle(approval_decided(w.gateway.approvals[f"{RUN}:approval"], RUN, "approved", s["intent_hash"]))
+    s = await w.state(RUN)
+    assert s["payment"]["status"] == "accepted" and w.bank.submit_calls == [f"{RUN}:payment"]
+
+
+async def test_small_bill_from_the_payees_domain_still_skips_approval():
+    w = World()
+    w.gateway.mail = [bescom_mail("450.00")]
+    await w.d.handle(inbound("pay my bescom bill"))
+    s = await w.state(RUN)
+    assert s["bill"]["sender_verified"] is True and w.gateway.approvals == {} and s["payment"]["status"] == "accepted"
+
+
+@pytest.mark.parametrize("amount_text,currency", [
+    ("EUR 450.00", None),          # not a rupee amount
+    ("450.00", None),              # no currency at all: never defaulted to INR
+    ("450.00", "INR"),             # the model says INR but the text shows no mark
+    ("Rs. 450.00", "USD"),         # the model and the text disagree
+])
+async def test_bill_currency_is_decided_in_code(amount_text, currency):
+    w = World()
+    mail = bescom_mail("450.00")
+    mail["text"] = f"Dear customer, your bill for Oct 2026 is {amount_text}. EUR 450.00 Rs. 450.00 Due 20 Nov."
+    w.gateway.mail = [mail]
+    w.brain.overrides["Dear customer"] = BillExtraction(is_bill=True, biller_name="BESCOM", amount_text=amount_text, currency=currency)
+    await w.d.handle(inbound("pay bescom"))
+    s = await w.state(RUN)
+    assert s["outcome"] == "no_bill" and w.bank.submit_calls == []
+
+
+async def test_a_date_in_the_email_is_not_an_amount():
+    w = World()
+    w.gateway.mail = [bescom_mail("1,450.00")]  # "... for Oct 2026 is Rs. 1,450.00. Due 20 Nov."
+    w.brain.overrides["Dear customer"] = BillExtraction(is_bill=True, biller_name="BESCOM", amount_text="2026", currency="INR")
+    await w.d.handle(inbound("pay bescom"))
+    s = await w.state(RUN)
+    assert s["outcome"] == "no_bill" and w.bank.submit_calls == []
+
+
 async def test_unregistered_biller_is_never_paid():
     w = World()
     w.gateway.mail = [{**bescom_mail(), "from": "Totally Legit Power <billing@legit-power.example>"}]
