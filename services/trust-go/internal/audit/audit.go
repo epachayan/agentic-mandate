@@ -23,6 +23,10 @@ const (
 	OutcomeDeny  = "deny"
 )
 
+// IsIssuance reports whether an entry with this action issued a certificate: an issue, or a
+// renewal, which issues a new certificate for the same run (contracts/evidence.md).
+func IsIssuance(action string) bool { return action == ActionIssue || action == ActionRenew }
+
 // Entry is one decision. Seq, PrevHash and Hash are assigned by the store when appending.
 type Entry struct {
 	Seq      int64

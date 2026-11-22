@@ -40,6 +40,8 @@ GATEWAY_ISS = "https://gateway.mandate.internal"
 BANK_ISS = "https://bank-agent.mandate.internal"
 TRUST_ISS = "https://trust-authority.mandate.internal"
 INTENT_MEMBERS = ("amount", "currency", "mandate_id", "payee_id", "reference", "subject")
+# Audit actions that issue a certificate (contracts/evidence.md, issuance_not_logged).
+ISSUANCE_ACTIONS = frozenset({"issue", "renew"})
 ENTRY_FIELDS = ("seq", "at", "action", "outcome", "workload", "client_id", "sub", "run_id", "serial", "detail", "prev_hash", "entry_hash")
 
 
@@ -368,7 +370,8 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
             rep.fail("checkpoint_invalid", str(e))
     else:
         audit_v2(b, entries, trust_keys, trust_iss, rep)
-    logged = {e["serial"] for e in entries if e["action"] == "issue" and e["outcome"] == "ok"} if chain_ok else set()
+    # A renewal issues a new run certificate, so its entry is that certificate's issuance.
+    logged = {e["serial"] for e in entries if e["action"] in ISSUANCE_ACTIONS and e["outcome"] == "ok"} if chain_ok else set()
     for s in serials[:-1]:  # the agent certificates; the intermediate is not issued through the log
         if s not in logged:
             rep.fail("issuance_not_logged", f"no logged issuance of certificate {s}")

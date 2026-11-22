@@ -106,3 +106,38 @@ func TestAuditProofSignsTheSegment(t *testing.T) {
 		}
 	}
 }
+
+// TestAuditProofAfterRenewalStartsAtTheRenewal: the orchestrator renews its run certificate after
+// a long approval wait and issues the payment certificate under the renewed one. The proof for that
+// payment must start at the renewal, which is the renewed certificate's issuance.
+func TestAuditProofAfterRenewalStartsAtTheRenewal(t *testing.T) {
+	h := newHarness(t)
+	run := h.issueRun(t, "u1", "run_long") // seq 1
+	tok := h.token("u1", "mandate-agent", ScopeIssue)
+	renewed := h.call("POST", "/v1/agents/"+run.body["serial"].(string)+":renew", orch, tok, "renew:run_long:1", nil) // seq 2
+	if renewed.status != 201 {
+		t.Fatalf("renew: %d %s", renewed.status, renewed.raw)
+	}
+	pay := h.call("POST", "/v1/agents", orch, tok, "pay:long:1", h.payBody(renewed, 1000)) // seq 3
+	if pay.status != 201 {
+		t.Fatalf("payment under the renewed run: %d %s", pay.status, pay.raw)
+	}
+	r := h.call("GET", "/v1/audit/proof?serial="+pay.body["serial"].(string)+"&serial="+renewed.body["serial"].(string), gateway, "", "", nil)
+	if r.status != 200 {
+		t.Fatalf("proof: %d %s", r.status, r.raw)
+	}
+	var proof struct {
+		Entries []struct {
+			Seq    int64  `json:"seq"`
+			Action string `json:"action"`
+			Serial string `json:"serial"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(r.raw, &proof); err != nil {
+		t.Fatal(err)
+	}
+	if len(proof.Entries) != 2 || proof.Entries[0].Action != audit.ActionRenew || proof.Entries[0].Serial != renewed.body["serial"] ||
+		proof.Entries[1].Serial != pay.body["serial"] {
+		t.Fatalf("segment must start at the renewal: %+v", proof.Entries)
+	}
+}

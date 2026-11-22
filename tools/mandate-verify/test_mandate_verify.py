@@ -216,6 +216,22 @@ class MandateVerifyTest(unittest.TestCase):
         b["audit"] = {"entries": entries, "checkpoint": self.w.checkpoint(entries)}
         self.assertEqual(self.w.run(b).kinds(), {"issuance_not_logged"})
 
+    def test_renewed_parent_counts_as_logged(self):
+        """A run certificate renewed during a long approval wait is logged as "renew": that entry is
+        its issuance, so the bundle for a payment made under it verifies."""
+        specs = [{**s, "action": "renew"} if s["serial"] == self.w.serials[1] else s for s in self.w.entry_specs()]
+        entries = self.w.chain(specs)
+        b = self.w.bundle()
+        b["audit"] = {"entries": entries, "checkpoint": self.w.checkpoint(entries)}
+        self.assertEqual(self.w.run(b).kinds(), set())
+
+    def test_refused_renewal_is_not_an_issuance(self):
+        specs = [{**s, "action": "renew", "outcome": "deny"} if s["serial"] == self.w.serials[1] else s for s in self.w.entry_specs()]
+        entries = self.w.chain(specs)
+        b = self.w.bundle()
+        b["audit"] = {"entries": entries, "checkpoint": self.w.checkpoint(entries)}
+        self.assertEqual(self.w.run(b).kinds(), {"issuance_not_logged"})
+
     def test_go_json_escaping_in_entry_hash(self):
         """Audit detail values are hashed as Go's encoding/json writes them (<, >, & escaped)."""
         e = self.w.chain(self.w.entry_specs())[2]

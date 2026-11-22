@@ -370,7 +370,7 @@ func (m *Memory) AuditFirstIssue(_ context.Context, serials []string) (int64, er
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, e := range m.log {
-		if e.Action == audit.ActionIssue && e.Outcome == audit.OutcomeOK && slices.Contains(serials, e.Serial) {
+		if audit.IsIssuance(e.Action) && e.Outcome == audit.OutcomeOK && slices.Contains(serials, e.Serial) {
 			return e.Seq, nil
 		}
 	}
