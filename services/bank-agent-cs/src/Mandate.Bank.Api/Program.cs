@@ -11,6 +11,18 @@ using Mandate.Bank.Infrastructure;
 
 var command = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "serve";
 
+if (command == "migrate")
+{
+    // The migration Job has only the database secret (deploy/k8s/base/bank-agent.yaml), as the Go services'
+    // migrate commands read only DATABASE_URL; it must not need the serving settings.
+    var config = new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build();
+    var connectionString = config.GetConnectionString("Bank");
+    ProductionSettings.ValidateMigration(connectionString, config["ASPNETCORE_ENVIRONMENT"] ?? Environments.Production);
+    await using var db = new Npgsql.NpgsqlDataSourceBuilder(connectionString).Build();
+    await new PostgresStore(db).MigrateAsync(CancellationToken.None);
+    return 0;
+}
+
 var app = BankApp.Build(args);
 switch (command)
 {
@@ -20,10 +32,6 @@ switch (command)
             await store.MigrateAsync(CancellationToken.None);
         }
         await app.RunAsync();
-        return 0;
-
-    case "migrate":
-        await app.Services.GetRequiredService<PostgresStore>().MigrateAsync(CancellationToken.None);
         return 0;
 
     case "import-registry":
