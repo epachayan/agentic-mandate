@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>Mandate.Bank.Api</AssemblyName>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Mandate.Bank.Infrastructure/Mandate.Bank.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MandateOffline)' != 'true'">
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MandateOffline)' == 'true'">
+    <!-- JwtBearer is compiled into the IdentityModel bundle in offline builds. -->
+    <Reference Include="Vendor.IdentityModel"><HintPath>$(MandateVendorDir)/idm/bin/Debug/net10.0/Vendor.IdentityModel.dll</HintPath></Reference>
+    <Reference Include="Npgsql"><HintPath>$(MandateVendorDir)/npgsql/bin/Debug/net10.0/Npgsql.dll</HintPath></Reference>
+    <Reference Include="Vendor.Nats"><HintPath>$(MandateVendorDir)/nats/bin/Debug/net10.0/Vendor.Nats.dll</HintPath></Reference>
+  </ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Mandate.Bank.Tests" /></ItemGroup>
+</Project>

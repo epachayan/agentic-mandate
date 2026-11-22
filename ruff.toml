@@ -1,0 +1,23 @@
+# Lint rules for every Python file in the repository (services/orchestrator-py extends this).
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv", ".tools", "artifacts", "vendor"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "RUF"]
+# E501: the formatter owns line length; RUF001-003: ambiguous unicode is intended in test data.
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+[lint.isort]
+known-first-party = ["mandate_orchestrator", "mandate_verify", "delegation_ref", "derlite", "gen_merkle_vectors"]
+
+[lint.per-file-ignores]
+# Vector generator: names mirror X.509/ASN.1 terms (BC, KU, SAN, O/OU/CN) and the chains it builds
+# (I intermediate, R run, P payment); renaming them would hide that correspondence.
+"contracts/tools/gen_delegation_vectors.py" = ["N803", "N806", "E741"]
+# unittest's camelCase assertion helpers
+"**/test_*.py" = ["N802"]
+
+[lint.pep8-naming]
+# Exceptions keep domain names (Problem is the RFC 9457 term, NotLinked, PoisonEvent read as states).
+ignore-names = ["Problem", "Transient", "WrongPeer", "InvalidIntent", "PoisonEvent", "TrustFailure", "NotLinked", "Reject"]

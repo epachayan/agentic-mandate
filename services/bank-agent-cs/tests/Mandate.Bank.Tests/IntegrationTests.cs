@@ -1,0 +1,264 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Mandate.Bank.Api;
+using Mandate.Bank.Application;
+using Mandate.Bank.Domain;
+using Mandate.Bank.Infrastructure;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Npgsql;
+
+namespace Mandate.Bank.Tests;
+
+/// <summary>PostgresStore under the same scenarios as InMemoryStore. Needs MANDATE_TEST_PG (empty database).</summary>
+public sealed class StoreContractTests
+{
+    private static async Task<(PostgresStore Store, NpgsqlDataSource Db, string Schema)> Fresh()
+    {
+        var baseCs = Environment.GetEnvironmentVariable("MANDATE_TEST_PG")!;
+        var schema = "t" + Guid.NewGuid().ToString("N")[..12];
+        await using (var admin = NpgsqlDataSource.Create(baseCs))
+        {
+            await using var cmd = admin.CreateCommand($"CREATE SCHEMA {schema}");
+            await cmd.ExecuteNonQueryAsync();
+        }
+        var db = new NpgsqlDataSourceBuilder(baseCs + ";Search Path=" + schema).Build();
+        var store = new PostgresStore(db);
+        await store.MigrateAsync(CancellationToken.None);
+        await store.MigrateAsync(CancellationToken.None); // idempotent
+        var seed = Fixtures.SeededStore();
+        await store.UpsertAsync(seed.Payees.Values, seed.Mandates.Values, CancellationToken.None);
+        return (store, db, schema);
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_PG")]
+    public async Task Postgres_end_to_end_with_service_and_settlement()
+    {
+        var (store, db, _) = await Fresh();
+        await using var _db = db;
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var svc = new PaymentService(store, store, new RegoMirrorPolicy(), new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);
+        var intent = Fixtures.Intent();
+        var approval = FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "pg1");
+
+        var first = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", intent, approval, CancellationToken.None);
+        Assert.Equal(SubmitStatus.Accepted, first.Status, "accepted");
+        var replay = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", intent, approval, CancellationToken.None);
+        Assert.True(replay.Status == SubmitStatus.Replayed && replay.Payment!.Id == first.Payment!.Id, "replay returns same payment");
+        var conflict = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", Fixtures.Intent("9.99"), approval, CancellationToken.None);
+        Assert.Equal(SubmitStatus.Conflict, conflict.Status, "key reuse");
+        var reused = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay2", "run-pg2", intent, approval, CancellationToken.None);
+        Assert.True(reused.Decision!.Reasons.Contains("approval_already_used"), "approval jti unique in Postgres");
+
+        var bank = new ScriptedBank();
+        bank.Submits.Enqueue(_ => new BankResult(BankOutcome.Settled, "vrp-1", null));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var signer = new JwsReceiptSigner(key.ExportPkcs8PrivateKeyPem(), "https://bank-agent.mandate.internal");
+        var proc = new SettlementProcessor(store, store, bank, signer, clock, new SettlementOptions(), NullLogger<SettlementProcessor>.Instance);
+        var claims = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => proc.RunOnceAsync(10, CancellationToken.None)));
+        Assert.Equal(1, claims.Sum(), "SKIP LOCKED: one worker claims it");
+        var settled = await store.GetAsync(Fixtures.Subject, first.Payment!.Id, CancellationToken.None);
+        Assert.True(settled!.Status == PaymentStatus.Settled && settled.Receipt is not null, "settled with receipt");
+        Assert.Equal(1, await store.PriorSettledPaymentsAsync(Fixtures.Subject, "payee-bescom", CancellationToken.None), "prior payments");
+
+        var outbox = await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow, CancellationToken.None);
+        Assert.Equal(2, outbox.Count, "accepted + settled events");
+        Assert.Equal(0, (await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow, CancellationToken.None)).Count, "leased");
+        await store.MarkPublishedAsync(outbox.Select(o => o.Id).ToList(), CancellationToken.None);
+        Assert.Equal(0, (await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow.AddMinutes(5), CancellationToken.None)).Count, "published stay published");
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_PG")]
+    public async Task Postgres_period_limit_holds_under_concurrency()
+    {
+        var (store, db, _) = await Fresh();
+        await using var _db = db;
+        var tight = Fixtures.SeededStore().Mandates.Values.First() with { PeriodLimitMinor = 1_000_000 };
+        await store.UpsertAsync([], [tight], CancellationToken.None);
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var svc = new PaymentService(store, store, new RegoMirrorPolicy(), new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(i =>
+        {
+            var intent = Fixtures.Intent("3000.00") with { Reference = $"c{i}" };
+            return svc.SubmitAsync(Fixtures.Caller, $"run-c{i}:pay", $"run-c{i}", intent, FakeApprovals.Make(Fixtures.Subject, intent.Hash(), $"c{i}"), CancellationToken.None);
+        }));
+        Assert.Equal(3, results.Count(r => r.Status == SubmitStatus.Accepted), "only 3 x 3000 fit in 10000");
+        var spent = await store.PeriodSpentAsync(Fixtures.Subject, "vrp-1", DateTimeOffset.MinValue, CancellationToken.None);
+        Assert.Equal(900_000L, spent, "spend");
+    }
+}
+
+/// <summary>The real Rego policy through the real OPA server. Needs MANDATE_TEST_OPA_URL.</summary>
+public sealed class OpaIntegrationTests
+{
+    [Test, RequiresEnv("MANDATE_TEST_OPA_URL")]
+    public async Task Real_policy_agrees_with_service_expectations()
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(Environment.GetEnvironmentVariable("MANDATE_TEST_OPA_URL")!) };
+        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance);
+        var store = Fixtures.SeededStore();
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var svc = new PaymentService(store, store, opa, new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);
+        var intent = Fixtures.Intent();
+        var e = await svc.EvaluateAsync(Fixtures.Caller, intent, null, CancellationToken.None);
+        Assert.True(!e.Decision.Allow && e.Decision.RequireApproval && e.Decision.Reasons.SequenceEqual(["first_payment_to_payee"]), "first payment: " + string.Join(',', e.Decision.Reasons));
+        e = await svc.EvaluateAsync(Fixtures.Caller, intent, FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "o1"), CancellationToken.None);
+        Assert.True(e.Decision.Allow, "approved");
+        e = await svc.EvaluateAsync(Fixtures.Caller, Fixtures.Intent(payee: "nope"), null, CancellationToken.None);
+        Assert.True(!e.Decision.Allow && !e.Decision.RequireApproval && e.Decision.Reasons.Contains("payee_not_registered"), "hard deny");
+
+        var mirror = new RegoMirrorPolicy();
+        foreach (var amount in new[] { "0.01", "1999.99", "2000.00", "2000.01", "9999.99", "10000.00", "10000.01" })
+        {
+            foreach (var prior in new[] { 0, 3 })
+            {
+                foreach (var spent in new[] { 0L, 3_900_000L, 4_999_999L })
+                {
+                    var input = new PolicyInput(DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), new("mandate-agent"), Fixtures.Subject, ["payments:initiate"],
+                        new(Fixtures.Intent(amount).AmountMinor, "INR", "p"), new(true, "active", prior),
+                        new("authorised", "INR", 1_000_000, 5_000_000, spent, null), new(false, false));
+                    var real = await opa.EvaluateAsync(input, CancellationToken.None);
+                    var fake = await mirror.EvaluateAsync(input, CancellationToken.None);
+                    Assert.True(real.Allow == fake.Allow && real.RequireApproval == fake.RequireApproval && real.Reasons.SequenceEqual(fake.Reasons),
+                        $"mirror drift at {amount}/{prior}/{spent}: opa={string.Join(',', real.Reasons)} mirror={string.Join(',', fake.Reasons)}");
+                }
+            }
+        }
+    }
+
+    [Test]
+    public async Task Fails_closed_when_opa_is_down()
+    {
+        using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:1/") };
+        var d = await new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance).EvaluateAsync(
+            new PolicyInput("2026-01-01T00:00:00Z", new("mandate-agent"), "s", [], new(1, "INR", "p"), new(true, "active", 1),
+                new("authorised", "INR", 1, 1, 0, null), new(false, false)), CancellationToken.None);
+        Assert.True(!d.Allow && !d.RequireApproval && d.Reasons.SequenceEqual(["policy_unavailable"]), "fail closed");
+    }
+}
+
+/// <summary>The HTTP surface, in process: real JwtBearer validation, real endpoints, in-memory store.</summary>
+public sealed class ApiTests : IAsyncDisposable
+{
+    private readonly RSA _idp = RSA.Create(2048);
+    private WebApplication? _app;
+    private HttpClient? _http;
+    private readonly InMemoryStore _store = Fixtures.SeededStore();
+
+    private async Task<HttpClient> Start()
+    {
+        Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Test");
+        Environment.SetEnvironmentVariable("Bank__Issuer", "https://idp.test/realms/mandate");
+        Environment.SetEnvironmentVariable("Bank__GatewayJwksUrl", "https://gateway.test/.well-known/jwks.json");
+        var key = new RsaSecurityKey(_idp) { KeyId = "idp" };
+        _app = BankApp.Build([], b =>
+        {
+            b.WebHost.UseUrls("http://127.0.0.1:0");
+            b.Services.AddSingleton<IPaymentStore>(_store);
+            b.Services.AddSingleton<IRegistry>(_store);
+            b.Services.AddSingleton<IPolicyEngine>(new RegoMirrorPolicy());
+            b.Services.AddSingleton<IApprovalVerifier>(new FakeApprovals());
+            b.Services.AddSingleton<IEventPublisher>(new DiscardPublisher());
+            b.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
+            {
+                o.ConfigurationManager = null; // no discovery fetch: validate against the test key only
+                o.TokenValidationParameters.IssuerSigningKey = key;
+            });
+        });
+        await _app.StartAsync();
+        var addr = _app.Urls.First();
+        _http = new HttpClient { BaseAddress = new Uri(addr) };
+        return _http;
+    }
+
+    private string Token(string scope, string azp = "mandate-agent", string aud = "bank-agent") => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor {
+        Issuer = "https://idp.test/realms/mandate",
+        Audience = aud,
+        Expires = DateTime.UtcNow.AddMinutes(5),
+        Claims = new Dictionary<string, object> { ["sub"] = Fixtures.Subject, ["azp"] = azp, ["scope"] = scope },
+        TokenType = "JWT",
+        SigningCredentials = new SigningCredentials(new RsaSecurityKey(_idp) { KeyId = "idp" }, SecurityAlgorithms.RsaSha256),
+    });
+
+    private async Task<HttpResponseMessage> Post(HttpClient http, string path, string token, object body, string? key = null)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (key is not null)
+        {
+            req.Headers.Add("Idempotency-Key", key);
+        }
+        return await http.SendAsync(req);
+    }
+
+    [Test]
+    public async Task Http_contract()
+    {
+        var http = await Start();
+        var intent = Fixtures.Intent().ToMap();
+        var pay = Token("payments:initiate");
+
+        var noAuth = await http.PostAsJsonAsync("/v1/payments", new { intent });
+        Assert.Equal(HttpStatusCode.Unauthorized, noAuth.StatusCode, "no token");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(http, "/v1/payments", Token("payees:read"), new { intent, client_reference = "run-1" }, "run-1:pay")).StatusCode, "wrong scope");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(http, "/v1/payments", Token("payments:initiate", aud: "gateway"), new { intent, client_reference = "run-1" }, "run-1:pay")).StatusCode, "wrong audience");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(http, "/v1/payments", Token("payments:initiate", azp: "some-spa"), new { intent, client_reference = "run-1" }, "run-1:pay")).StatusCode, "non-agent client");
+
+        var eval = await Post(http, "/v1/payments:evaluate", pay, new { intent });
+        var ej = JsonDocument.Parse(await eval.Content.ReadAsStringAsync()).RootElement;
+        Assert.True(ej.GetProperty("require_approval").GetBoolean() && ej.GetProperty("payee").GetProperty("masked_account").GetString() == "XXXXXXXX1234", "evaluate");
+
+        var needs = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1" }, "run-1:pay");
+        Assert.Equal(HttpStatusCode.Forbidden, needs.StatusCode, "approval required");
+        var problem = JsonDocument.Parse(await needs.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("https://errors.mandate.internal/approval_required", problem.GetProperty("type").GetString(), "problem type");
+        Assert.True(problem.GetProperty("reasons").EnumerateArray().Any(r => r.GetString() == "first_payment_to_payee"), "reasons extension");
+
+        var hash = Fixtures.Intent().Hash();
+        var accepted = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1", approval_assertion = FakeApprovals.Make(Fixtures.Subject, hash, "a1") }, "run-1:pay");
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode, "accepted");
+        var pj = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(hash, pj.GetProperty("intent_hash").GetString(), "intent hash echoed");
+        var replay = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1", approval_assertion = FakeApprovals.Make(Fixtures.Subject, hash, "a1") }, "run-1:pay");
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode, "replay is 200");
+
+        using var get = new HttpRequestMessage(HttpMethod.Get, "/v1/payments/" + pj.GetProperty("payment_id").GetString());
+        get.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pay);
+        Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(get)).StatusCode, "get");
+
+        var bad = await Post(http, "/v1/payments", pay, new { intent = new Dictionary<string, string>(intent) { ["account"] = "123" }, client_reference = "r" }, "run-9:pay");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, bad.StatusCode, "extra intent member");
+        var noKey = await Post(http, "/v1/payments", pay, new { intent, client_reference = "run-1" });
+        Assert.Equal(HttpStatusCode.BadRequest, noKey.StatusCode, "missing idempotency key");
+
+        using var payees = new HttpRequestMessage(HttpMethod.Get, "/v1/payees");
+        payees.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("payees:read"));
+        var pl = JsonDocument.Parse(await (await http.SendAsync(payees)).Content.ReadAsStringAsync()).RootElement.GetProperty("payees");
+        Assert.True(pl.GetArrayLength() == 1 && !pl[0].GetRawText().Contains("50100012341234"), "only active payees, never full account");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _http?.Dispose();
+        if (_app is not null)
+        {
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
+        _idp.Dispose();
+    }
+}
+
+public sealed class DiscardPublisher : IEventPublisher
+{
+    public Task PublishAsync(OutboxMessage message, CancellationToken ct) => Task.CompletedTask;
+}

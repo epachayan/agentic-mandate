@@ -1,0 +1,4 @@
+CREATE DATABASE gateway;
+CREATE DATABASE bank;
+CREATE DATABASE orchestrator;
+CREATE DATABASE trust;

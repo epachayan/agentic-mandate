@@ -1,0 +1,53 @@
+# Mandate bank agent
+
+C# / ASP.NET Core service that sits beside the money. It owns the payee and mandate registry,
+evaluates every payment against OPA policy (fail closed), verifies gateway-signed approval
+assertions, executes payments through the bank's Open Banking VRP API, tracks them to settlement,
+and signs a receipt for every terminal outcome.
+
+It pays only **registered payees**, within the **mandate's limits**, and above the auto-approve
+threshold only with an approval bound to the exact intent hash. It has no path to the user except
+through events.
+
+## Build and test
+
+```sh
+dotnet build
+dotnet run --project tests/Mandate.Bank.Tests      # self-contained runner (see docs/decisions.md D11)
+```
+
+Integration tests run when these are set (otherwise they skip):
+
+| Variable | Example |
+|---|---|
+| `MANDATE_TEST_PG` | `Host=localhost;Port=5432;Username=postgres;Database=bank_test` |
+| `MANDATE_TEST_OPA_URL` | `http://localhost:8181/` (OPA loaded with `policy/`) |
+
+The interop tests verify approval assertions produced by the gateway test suite, so run the
+gateway tests first. For restricted networks see `docs/build-offline.md` (`-p:MandateOffline=true`).
+
+## Run
+
+```sh
+dotnet run --project src/Mandate.Bank.Api                          # serve (default)
+dotnet run --project src/Mandate.Bank.Api -- migrate               # apply migrations and exit
+dotnet run --project src/Mandate.Bank.Api -- import-registry FILE  # upsert payees and mandates
+```
+
+Configuration uses the `Bank__` prefix and `ConnectionStrings__Bank`; secrets are file paths
+(`Bank__ReceiptSigningKeyFile`, `Bank__VrpSigningKeyFile`, …). See `BankApp.cs` (`BankOptions`)
+and `tests/e2e/run.sh` for a working local example.
+
+## Layout
+
+Clean architecture; dependencies point inwards.
+
+| Project | Responsibility |
+|---|---|
+| `Mandate.Bank.Domain` | `PaymentIntent`, `Payment` state machine, `Payee`, `MandateConsent`, policy records |
+| `Mandate.Bank.Application` | `PaymentService`, `SettlementProcessor`, `EvidenceService` (with the `ITrustAuthorityClient` port), events, ports, `BankTelemetry` |
+| `Mandate.Bank.Infrastructure` | Postgres store, OPA client, JWT approval verifier, JWS receipt signer, Open Banking VRP adapter, JetStream publisher, `SvidFiles`, `TrustAuthorityClient`; `Delegation/`: the verifier (`DelegationVerifier` split by concern: header, certificate reader, claims, patterns, one method per rule R1 to R11), the gate and the revocation cache |
+| `Mandate.Bank.Api` | host (`BankApp`, one `Add*` method per concern), `Options/`, `Endpoints/` (health, payments, evidence, registry, with `RequestContext`, `ProblemResults` and `PaymentRequestReader`), `Contracts/` (response DTOs), background workers |
+| `tests/Mandate.Bank.Tests` | domain, service, settlement, Postgres concurrency, real OPA, VRP adapter, HTTP, Go → .NET interop |
+
+Design details: `docs/design.md` §7.

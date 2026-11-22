@@ -1,0 +1,8 @@
+{
+  "mandate_config": {
+    "allowed_agents": ["mandate-agent"],
+    "allowed_currencies": ["INR"],
+    "auto_approve_limit_minor": { "INR": 200000 },
+    "period_usage_alert_ratio": 0.8
+  }
+}

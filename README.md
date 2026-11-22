@@ -1,0 +1,177 @@
+# Mandate
+
+A production-grade reference system for an AI agent that acts on a user's behalf across
+**WhatsApp, email and a bank**, and can be trusted with money.
+
+> On WhatsApp: *"pay my BESCOM bill"* → the agent reads the bill from Gmail, matches it to a payee
+> registered with your bank, asks you to approve on WhatsApp, pays through Open Banking, and sends
+> a signed receipt by WhatsApp and email.
+
+The model **extracts; it never decides**. Payees come only from the bank's registry, policy is
+evaluated beside the money, approvals are signed by the service that saw the human, and every
+payment is idempotent end to end. Compromising any single service is not enough to pay an attacker.
+
+On top of that, the **Agent Trust Layer** gives every agent run, and every payment it makes, its
+own short-lived X.509 certificate with narrowed scopes and a money ceiling. It is verified by
+every service, revocable in under a second (with a kill switch per user or workload), recorded in
+an append-only Merkle-tree audit log, and checkable offline as dispute evidence. See the
+[report](docs/trust-layer/REPORT.md).
+
+## Services
+
+Three services in three languages, plus a trust authority for the agents themselves, joined by proven standards:
+
+| | Language | Role | Holds |
+|---|---|---|---|
+| [`services/gateway-go`](services/gateway-go) | Go 1.27 | WhatsApp Cloud API, Gmail, SMTP, human approvals | approval signing key, channel credentials |
+| [`services/orchestrator-py`](services/orchestrator-py) | Python 3.12+, LangGraph | durable workflow, account linking, LLM extraction | realm refresh tokens, LLM key |
+| [`services/trust-go`](services/trust-go) | Go 1.27 | Agent Trust Layer: per-run and per-payment agent certificates, revocation (kill switch), hash-chained audit with a Merkle tree (signed tree heads) | intermediate CA key, revocation-list signing key |
+| [`services/bank-agent-cs`](services/bank-agent-cs) | C# / .NET 10 | payee & mandate registry, OPA policy, Open Banking VRP payments, signed receipts | receipt key, Open Banking certificates |
+
+```mermaid
+flowchart LR
+  U([User on WhatsApp]) <--> G[gateway<br/>Go]
+  G -- CloudEvents / NATS JetStream --> O[orchestrator<br/>LangGraph]
+  O -- mTLS + scoped token --> G
+  O -- mTLS + scoped token --> B[bank-agent<br/>C#]
+  B -- CloudEvents / NATS JetStream --> O
+  B --> P[OPA policy]
+  B -- FAPI-style VRP --> X[(Bank)]
+  O -. extraction only .-> L[LLM]
+  G <--> M[(Gmail)]
+```
+
+OAuth 2.1 + PKCE and RFC 8693 token exchange (Keycloak) · SPIFFE/SPIRE mTLS · OPA/Rego ·
+CloudEvents on NATS JetStream with transactional outboxes · JWS (ES256/PS256) · RFC 8785
+canonical hashing · FAPI-style Open Banking · OpenTelemetry · Kubernetes with HPA/KEDA, PDBs,
+NetworkPolicies, restricted pod security · signed images with SBOM and provenance.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/design.md](docs/design.md) | **The full HLD + LLD**: context, containers, trust boundaries, every flow, per-service internals, state machines, data models, failure handling, deployment, observability (22 diagrams) |
+| [docs/architecture.md](docs/architecture.md) | One-page summary: services, sequence diagram, standards, reliability properties |
+| [docs/security.md](docs/security.md) | Threat model: each threat, its control, and the test that proves it |
+| [docs/decisions.md](docs/decisions.md) | Why it is built this way and what was traded away |
+| [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf)) |
+| [docs/demo.md](docs/demo.md) | Rogue-agent containment demo: the script, what it proves and what it does not |
+| [docs/trust-layer/](docs/trust-layer/README.md) | Agent Trust Layer index: the report and the contracts |
+| [contracts/evidence.md](contracts/evidence.md) | The dispute evidence bundle and how [`tools/mandate-verify`](tools/mandate-verify) checks it offline |
+| [contracts/delegation.md](contracts/delegation.md) | Agent certificates, `Mandate-Delegation` header, verification rules R1 to R11 |
+| [docs/api.md](docs/api.md) | Internal HTTP APIs |
+| [contracts/](contracts/) | Events, tokens, canonical intent and golden vectors |
+| [docs/operations.md](docs/operations.md) | SLOs, alerts, runbooks, key rotation |
+| [docs/testing.md](docs/testing.md) | Test layers and the end-to-end journey |
+| [docs/build-offline.md](docs/build-offline.md) | Building where package registries are blocked |
+| [policy/README.md](policy/README.md) | The OPA payment policy, its tests and operator configuration |
+| [deploy/README.md](deploy/README.md) | Keycloak realm setup, Kubernetes (kustomize) and compose |
+
+## Prerequisites
+
+| Tool | Version | Needed for |
+|---|---|---|
+| Go | 1.26+ | gateway |
+| .NET SDK | 10 | bank agent |
+| Python | 3.12+ | orchestrator, contract tools, e2e driver |
+| OPA | 1.10.x | policy tests (`build.ps1` downloads it into `.tools/` if missing) |
+| Docker or Rancher Desktop | any recent | integration and end-to-end tests |
+| C compiler (gcc / MinGW) | any | Go race detector |
+
+## Build
+
+**Windows (PowerShell):**
+
+```powershell
+./build.ps1                       # build all three services and check the policy
+./build.ps1 -Test                 # ...and run unit, policy and contract tests
+./build.ps1 -Test -RenderKubernetes   # ...and render artifacts/kubernetes.yaml (needs kubectl)
+```
+
+The script creates `.venv`, restores dependencies, builds the gateway executable, publishes the
+bank API, builds the orchestrator wheel and source distribution, and checks the Rego policy.
+Outputs go to `artifacts/`. Building requires no running infrastructure.
+
+**Linux / macOS:**
+
+```sh
+make test        # policy, gateway, bank agent, orchestrator, cross-language contracts
+make k8s         # render the production Kubernetes overlay
+```
+
+## Test
+
+Integration tests skip unless their `MANDATE_TEST_*` variables are set (see
+[docs/testing.md](docs/testing.md)). Fakes are used only for systems we do not own (WhatsApp,
+Google, the LLM API, the bank, SMTP); Postgres, NATS, OPA, Keycloak and SPIFFE mTLS are real.
+
+**Everything, in containers (recommended):** runs every suite against real Postgres, NATS, OPA
+and Keycloak, then the full user journey across all three services.
+
+```powershell
+# Windows with Rancher Desktop
+./tests/e2e/rancher.ps1 -Full     # all suites + journey
+./tests/e2e/rancher.ps1           # journey only
+```
+
+```sh
+# Linux with Postgres, NATS (-js), OPA and Keycloak already running (see tests/e2e/run.sh)
+make e2e
+```
+
+Logs and results land in `artifacts/e2e/`. See [tests/e2e/README.md](tests/e2e/README.md).
+
+| Suite | Size |
+|---|---|
+| Policy (Rego) | 31 tests, ≥ 95 % coverage enforced |
+| Gateway (Go) | unit, store contract on memory + Postgres, JetStream, SPIFFE mTLS, API flows, delegation gate on every run route (all `mail:read` vectors through the API), revocation cache |
+| Trust authority (Go) | verifier on all golden vectors with per-rule mutation test, fuzz and property tests, store contract on memory + Postgres, API flows, kill switch |
+| Bank agent (C#) | 56 tests incl. real OPA, Postgres concurrency, Go → .NET approval and delegation interop |
+| Orchestrator (Python) | 85 tests incl. prompt injection, crash/retry, durability across restart, delegation scope table |
+| Contracts | 152 delegation golden vectors, a three-way differential test (Python, Go, C#) over 844 cases, every emitted event validated against `contracts/events`, Go-issued certificates checked by the Python reference |
+| End to end | 14-step journey plus 11 Agent Trust Layer steps through all four real services over mTLS, delegation enforced at the bank and the gateway, evidence (version 2, operator-only export) verified offline; rogue-agent demo (`make demo`, [docs/demo.md](docs/demo.md)) |
+| Evidence verifier | `tools/mandate-verify`: one valid bundle and one broken bundle per failure type (versions 1 and 2), RFC 9162 inclusion and consistency checks on independent vectors, Go audit proof and consistency interop |
+
+## Repository layout
+
+```text
+contracts/      event schemas, token formats, canonical intent + golden vectors, validators
+policy/         payments.rego (+ tests, operator config)            → policy/README.md
+services/       gateway-go · orchestrator-py · bank-agent-cs · trust-go (each with Dockerfile, tests, README)
+libs/go/        Go code shared by gateway-go and trust-go: delegation verifier, auth, SPIFFE TLS, telemetry
+deploy/         keycloak realm setup · k8s (kustomize) · compose    → deploy/README.md
+tests/e2e/      PKI generator, fakes for external APIs, launchers, journey driver
+.github/        CI: per-service tests on real Postgres/NATS/OPA, contract gate, e2e, signed images
+docs/           design, architecture, security, decisions, API, operations, testing, trust-layer report
+tools/          mandate-verify: offline evidence and audit-log consistency checks
+```
+
+## Secrets and configuration
+
+No secrets are stored in this repository. All services read configuration from the environment,
+and secrets from mounted files (`*_FILE` variables, or file-path settings in the bank agent).
+Test keys, SVIDs and certificates are generated at run time by `tests/e2e/pki.py` and `openssl`.
+Production values in `deploy/k8s/overlays/production` are `REPLACE_ME` placeholders meant to be
+supplied by External Secrets / KMS. Production start-up refuses insecure settings (dev SVID mode,
+plaintext SMTP, non-https link URLs, secret-based client authentication).
+
+`.gitignore` excludes keys and certificates (`*.pem`, `*.key`, `*.p12` …), `.env` files, local
+state (`deploy/compose/.state/`), build outputs and generated documents (`*.pdf`).
+
+## Before going live
+
+1. Replace the `REPLACE_ME` values in `deploy/k8s/overlays/production`.
+2. Provision secrets through External Secrets / KMS.
+3. Register the WhatsApp templates `mandate_notification`, `mandate_approval_request` and
+   `mandate_link_account`.
+4. Onboard with your bank's Open Banking directory (transport and signing certificates).
+5. Set up the payee/mandate sync from the bank.
+6. Load-test before tuning autoscaling.
+
+See [docs/security.md](docs/security.md) for residual risks.
+
+## Contributing, security and licence
+
+- Contributions: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Reporting vulnerabilities: [SECURITY.md](SECURITY.md) (privately, not through issues)
+- Licence: [MIT](LICENSE). Copyright (c) 2026 Nitin Stephen Koshy.

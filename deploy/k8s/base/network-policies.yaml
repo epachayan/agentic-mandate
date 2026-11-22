@@ -1,0 +1,113 @@
+# Default deny, then exactly the paths in docs/architecture.md. mTLS (SPIFFE) authorises the
+# caller inside each allowed path; NetworkPolicy keeps everything else from reaching the port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-otel-nats-postgres
+spec:
+  podSelector:
+    matchExpressions: [{ key: app.kubernetes.io/name, operator: Exists }]
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: otel-collector } } }]
+      ports: [{ port: 4317 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: nats } } }]
+      ports: [{ port: 4222 }]
+    - to: [{ ipBlock: { cidr: 10.20.0.0/16 } }]   # managed PostgreSQL subnet (adjust per environment)
+      ports: [{ port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+      ports: [{ port: 8080 }]
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: orchestrator } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } }   # JWKS only (approval keys)
+      ports: [{ port: 8443 }]
+  egress:
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] } }]
+      ports: [{ port: 443 }, { port: 587 }]   # graph.facebook.com, Google APIs, SMTP submission (pin via egress gateway in prod)
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
+      ports: [{ port: 8443 }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }]
+      ports: [{ port: 8443 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orchestrator
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: orchestrator } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+      ports: [{ port: 8080 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: gateway } } }, { podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } } },
+           { podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }]
+      ports: [{ port: 8443 }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
+      ports: [{ port: 8443 }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] } }]
+      ports: [{ port: 443 }]   # LLM API only (pin via egress gateway in prod)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bank-agent
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: orchestrator } } }]
+      ports: [{ port: 8443 }]
+    # the operator Job (dispute evidence export, ADR D27); the bank refuses it on every other route
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: trust-operator } } }]
+      ports: [{ port: 8443 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: gateway } } }, { podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }]
+      ports: [{ port: 8443 }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
+      ports: [{ port: 8443 }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] } }]
+      ports: [{ port: 443 }]   # the bank's Open Banking endpoints (pin to their ranges in prod)
+---
+# Trust authority: callers are the orchestrator (issue, renew, revoke its own runs), the bank agent
+# and the gateway (revocation list, bundle), and an operator Job (kill switch). It may reach only
+# DNS, OTel, NATS, its Postgres (allow-dns-otel-nats-postgres) and Keycloak for token JWKS.
+# There is deliberately no egress to the bank agent or to the internet: it cannot pay.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trust-authority
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: orchestrator } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: trust-operator } }
+      ports: [{ port: 8443 }]
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 8080 }]   # kubelet probes
+  egress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
+      ports: [{ port: 8443 }]

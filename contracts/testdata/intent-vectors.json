@@ -1,0 +1,316 @@
+{
+  "description": "Golden vectors for canonical-intent.md. canonicalization: JCS + hash only (no validation). valid/invalid: validation rules.",
+  "canonicalization": [
+    {
+      "name": "baseline",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"BESCOM Oct 2026\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "o_QFsLJo4JHgrfDeJWwDCMyHI-huFScixVzYsB_SzFY"
+    },
+    {
+      "name": "malayalam_and_emoji",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "വൈദ്യുതി ബിൽ ⚡ ഒക്ടോബർ",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"വൈദ്യുതി ബിൽ ⚡ ഒക്ടോബർ\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "4ZRMxs6kFO1zmoiNYFwY5dVUbprPZOwgBRLsB_tf8-c"
+    },
+    {
+      "name": "quotes_backslash",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "He said \"pay\" \\ now",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"He said \\\"pay\\\" \\\\ now\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "RLJQeGgTQfd4OZthEWOUEhfMpZ1hnk-J990DzTznx6E"
+    },
+    {
+      "name": "named_controls",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "a\bb\fc\nd\re\tf",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"a\\bb\\fc\\nd\\re\\tf\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "FjJNyIsrbWU4VU7mNrhMNs01PE0jS4nWRTrI8r718wc"
+    },
+    {
+      "name": "other_controls",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "x\u0000y\u001fz\u000b",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"x\\u0000y\\u001fz\\u000b\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "_CtQTO2mWUFy_GK2_PZc0OdbbocEGoh1KWQpWN3JfEA"
+    },
+    {
+      "name": "line_separators_literal",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "p q r",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"p q r\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "p39cy7zwtNb1s10M37XHTn8R-_O-wDuudXGx_xQ9f3c"
+    },
+    {
+      "name": "html_chars_literal",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "<a&b>",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"<a&b>\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "iWhiw51WkPNG0Rbx5mPzqv5cFdbnkTfpzi8NIwFNSSc"
+    },
+    {
+      "name": "key_order_input_shuffled",
+      "input": {
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10",
+        "reference": "BESCOM Oct 2026",
+        "payee_id": "payee-bescom-001",
+        "mandate_id": "vrp-consent-7f3a",
+        "currency": "INR",
+        "amount": "1450.00"
+      },
+      "canonical": "{\"amount\":\"1450.00\",\"currency\":\"INR\",\"mandate_id\":\"vrp-consent-7f3a\",\"payee_id\":\"payee-bescom-001\",\"reference\":\"BESCOM Oct 2026\",\"subject\":\"3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10\"}",
+      "intent_hash": "o_QFsLJo4JHgrfDeJWwDCMyHI-huFScixVzYsB_SzFY"
+    }
+  ],
+  "valid": [
+    {
+      "name": "min_amount",
+      "input": {
+        "amount": "0.01",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "intent_hash": "fj2mYmzHc5wvIXJRc19rZ6r78nvJTiDbhWmK2zJEZQo"
+    },
+    {
+      "name": "max_amount",
+      "input": {
+        "amount": "999999999999.99",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "intent_hash": "yuvp4sWqBGPAFAINJ4QPHP4VmQpX24XvkGWj6naWKBQ"
+    },
+    {
+      "name": "reference_35",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "intent_hash": "fG0-anwnZTnFiQFyZzJj0-5wlIzTNYCyK8JGhu2mobk"
+    },
+    {
+      "name": "reference_unicode_35_codepoints",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "ബബബബബബബബബബബബബബബബബബബബബബബബബബബബബബബബബബബ",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "intent_hash": "tEeTCzDU_BBIAWB9tooKkHXkq4OLZUn7OmqaP3Rru9M"
+    },
+    {
+      "name": "baseline",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      },
+      "intent_hash": "o_QFsLJo4JHgrfDeJWwDCMyHI-huFScixVzYsB_SzFY"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing_member",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "extra_member",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10",
+        "account": "1234"
+      }
+    },
+    {
+      "name": "amount_no_fraction",
+      "input": {
+        "amount": "1450",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "amount_three_fraction",
+      "input": {
+        "amount": "1450.000",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "amount_leading_zero",
+      "input": {
+        "amount": "01450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "amount_negative",
+      "input": {
+        "amount": "-5.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "amount_zero",
+      "input": {
+        "amount": "0.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "amount_exponent",
+      "input": {
+        "amount": "1e3",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "currency_lower",
+      "input": {
+        "amount": "1450.00",
+        "currency": "inr",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "reference_too_long",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "reference_control",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "a\nb",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "reference_empty",
+      "input": {
+        "amount": "1450.00",
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    },
+    {
+      "name": "non_string_value",
+      "input": {
+        "amount": 1450.0,
+        "currency": "INR",
+        "mandate_id": "vrp-consent-7f3a",
+        "payee_id": "payee-bescom-001",
+        "reference": "BESCOM Oct 2026",
+        "subject": "3f6c1a2e-9b7d-4f1e-8a55-0c2d9e4b7a10"
+      }
+    }
+  ]
+}

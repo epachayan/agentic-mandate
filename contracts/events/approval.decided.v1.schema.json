@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mandate.internal/events/approval.decided.v1.schema.json",
+  "title": "io.mandate.approval.decided.v1 data",
+  "type": "object",
+  "required": ["approval_id", "correlation_id", "subject", "intent_hash", "decision", "decided_at"],
+  "properties": {
+    "approval_id": { "type": "string", "pattern": "^apv_[A-Za-z0-9_-]{22}$" },
+    "correlation_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "subject": { "type": "string", "minLength": 1 },
+    "intent_hash": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "decision": { "enum": ["approved", "rejected", "expired"] },
+    "decided_at": { "type": "string", "format": "date-time" },
+    "assertion": { "type": "string", "description": "Approval assertion JWS; present iff decision is approved" }
+  },
+  "allOf": [
+    { "if": { "properties": { "decision": { "const": "approved" } } }, "then": { "required": ["assertion"] } },
+    { "if": { "properties": { "decision": { "enum": ["rejected", "expired"] } } }, "then": { "not": { "required": ["assertion"] } } }
+  ],
+  "additionalProperties": false
+}

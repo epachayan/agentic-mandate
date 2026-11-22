@@ -1,0 +1,115 @@
+# Operations
+
+## Service levels
+
+| SLO | Target | Signal |
+|---|---|---|
+| Webhook acknowledged | 99.9 % < 500 ms | gateway `http.server.duration{route=/webhooks/whatsapp}` |
+| Message → approval prompt | p95 < 20 s | trace duration `handle io.mandate.channel.message_received.v1` → gateway `POST /v1/approvals` |
+| Approval → bank submission | p95 < 5 s | `payments.submit` → first `payments.settle` span |
+| No payment stuck non-terminal | 0 older than 6 h | log `needs reconciliation`, `payments` rows `status in (accepted, submitted)` |
+
+## Alerts
+
+| Alert | Condition | First action |
+|---|---|---|
+| Webhook signature failures | `mandate.webhook.rejected_signatures` > 10/min | check Meta app secret rotation; possible probing |
+| Foreign approval replies | `mandate.approvals.foreign_reply` > 0 | a prompt was forwarded; contact the user |
+| Outbox backlog | `outbox` unpublished rows > 1000 or oldest > 5 min | NATS health, relay logs |
+| JetStream consumer lag | `orchestrator-*` num_pending > 500 | KEDA should be scaling; check LLM latency, DB pool |
+| Dead letters | messages on `mandate.dlq.orchestrator` | inspect payload; fix producer contract; republish |
+| Payment outcome unknown | settlement logs `outcome_unknown` after 10 attempts | query the bank by end-to-end id; see reconciliation |
+| Policy unavailable | decision reason `policy_unavailable` | OPA sidecar health; payments fail closed meanwhile |
+| Delegation rejections | `mandate.delegation.verifications{mode=enforce,reason!=accept}` > 0 for 5 min | read the reason: `revocation_stale` (trust authority or network), `peer_mismatch`/`sub_mismatch` (possible replay), `bad_signature` (bundle drift) |
+| Revocation list stale | bank log `revocation list refresh failed` for > 30 s | trust authority health and the bank's mTLS path to it; payments fail closed meanwhile |
+| Delegation refusals | trust authority audit `outcome=deny` with `scope_widening` or `ceiling_exceeds_parent` | the orchestrator asked for more than its parent allows: possible compromise; consider revoking the workload |
+| Observe mode still on | `mode=observe` series present in production | finish the rollout (below) |
+| Replies refused by the gateway | `mandate_orchestrator_replies_refused_total` increases | users are getting no reply (ADR D24): `delegation_missing` usually means the trust authority is down or unreachable from the orchestrator; `delegation_revoked` a revoked run or a kill switch. Restore the trust authority; the affected users can be told through support, since the system cannot message them without a delegation |
+| Audit log not consistent | a monitor's `mandate_verify.py consistency` against the last stored signed tree head fails | treat as trust authority compromise or database tampering: stop issuance (scale the trust authority to zero), preserve the database, investigate (T22) |
+
+## Runbooks
+
+### Reconciling a payment with an unknown outcome
+1. `SELECT id, end_to_end_id, bank_payment_id, attempts, reason FROM payments WHERE status='submitted' AND reason='outcome_unknown';`
+2. Ask the bank for the payment by `end_to_end_id` (or by `x-idempotency-key` = payment id).
+3. Never create a new payment for the same intent. If the bank has it, wait for the worker's
+   poll; if not, and the bank's idempotency window has passed, fail it so the user is told:
+   `UPDATE payments SET next_attempt_at = now() WHERE id = ...` after setting attempts to the cap.
+
+### Key rotation
+* **Approval key (gateway):** add the new key, publish both in JWKS (`keys.JWKS(active, retired...)`),
+  switch `APPROVAL_SIGNING_KEY`, keep the old public key for 15 minutes (assertion lifetime).
+* **Receipt key (bank-agent):** as above, but keep old public keys published for at least 400 days.
+* **Credential KEKs:** add `id:key` to `CREDENTIAL_KEKS` / `MANDATE_VAULT_KEYS`, set the active id,
+  deploy, then re-encrypt rows whose `key_id` is the old id; remove the old key afterwards.
+* **Agent client key (private_key_jwt):** publish the new key in the agent JWKS Keycloak reads,
+  roll the secret, remove the old key after the Keycloak JWKS cache expires.
+
+### Unlinking a user
+Delete the row in `identity_links` (orchestrator) and revoke the user's offline session in
+Keycloak. Delete `google_credentials` (gateway) and revoke at Google. Payee and mandate rows stay
+with the bank sync.
+
+### Agent Trust Layer
+
+Contract: [contracts/delegation.md](../contracts/delegation.md). Rollout per consumer:
+`DELEGATION_MODE=observe`, watch `mandate.delegation.verifications` until only `accept` (and
+expected reasons) remain, then `enforce` (ADR D22). Production refuses `off`.
+
+**Revoke a run** (a misbehaving conversation): `POST /v1/revocations {"by":"run_id","value":"run_..."}`
+with `delegations:revoke` as the orchestrator, or `delegations:revoke_any` from the operator
+identity. Its payment certificates are revoked with it. Takes effect at the bank within 30 s
+(about 1 s via `trust.revoked.v1`).
+
+**Kill switch for a user or a workload**: as the operator (client `mandate-operator`, SPIFFE ID
+`.../sa/trust-operator`), `POST /v1/revocations {"by":"sub","value":"<sub>","reason":"...","block_until":"<RFC 3339, <= 24 h>"}`.
+Existing certificates are revoked and new ones refused (`principal_blocked`) until `block_until`.
+For a longer stop, also disable the user in Keycloak (no tokens, no calls).
+
+**Stale revocation list**: verifiers fail closed after 30 s without a fresh signed list, so payments
+stop. Check the trust authority's `/readyz`, its database and NATS, and the bank's mTLS path to
+`:8443`. Do not raise `DELEGATION_MAX_STALENESS_SECONDS` to get payments flowing; it widens the
+window in which a revoked delegation still works.
+
+**Rotate the intermediate** (yearly, or at once on suspicion): at the offline root ceremony issue a
+new intermediate (CA true, pathLen 0) and add it to the trust bundle next to the old one; roll the
+bundle to every verifier; switch the trust authority's `INTERMEDIATE_CERT_FILE`/`_KEY_FILE`; once
+the longest certificate lifetime (1 h) has passed, remove the old intermediate from the bundle. On
+compromise, revoke the old intermediate's serial as well, so its certificates stop at once.
+
+**Root ceremony notes**: the root key never touches the cluster. Keep it offline (HSM or an
+air-gapped machine with split custody), use it only to sign intermediates, record each ceremony
+(who, when, serials) and publish the new bundle through the normal release path.
+
+**Rotate the JWS key** (revocation lists, checkpoints): publish the new key in
+`/.well-known/jwks.json` next to the old one; verifiers refetch on an unknown `kid`; then sign with
+the new key and drop the old one after an hour.
+
+**Audit verification**: fetch `GET /v1/audit/checkpoint`, then verify the hash chain in
+`audit_log` up to `count` and compare the head hash; a mismatch means the table was changed.
+
+**Audit monitoring** (ADR D26): every checkpoint is a signed tree head (`tree_size`, `root_hash`).
+A monitor outside the trust authority (a CronJob with an mTLS identity on the checkpoint's
+allow-list) stores each head it fetches and checks the next one against it:
+`GET /v1/audit/consistency?first=<old tree_size>&second=<new tree_size>`, then
+`python tools/mandate-verify/mandate_verify.py consistency old.jws new.jws proof.json --trust-jwks trust-jwks.json`.
+A failure means the log behind the newer head is not an extension of the older one.
+
+**Export dispute evidence** (ADR D27): as the operator (SPIFFE ID `.../sa/trust-operator`, client
+`mandate-operator` with scope `evidence:read`, audience bank-agent),
+`GET /v1/payments/{id}/evidence?sub=<user sub>` on the bank agent, then check it offline with
+`tools/mandate-verify` (docs/demo.md shows the call). The orchestrator is refused
+(`evidence_operator_only`). Each export is logged by the bank with operator, peer and subject.
+
+### Database migrations
+Each service ships `migrate` as a command and a PreSync Job; migrations run under an advisory
+lock, are forward-only, and must be backward compatible with the running version (expand →
+deploy → contract).
+
+## Capacity notes
+
+* Not yet load-tested; run a load test before setting HPA targets for real traffic.
+* Gateway: CPU-bound on webhook HMAC + JSON. WhatsApp throughput is limited by Meta (80 msg/s per number by default; pair limit ~1 per 6 s).
+* Orchestrator: dominated by LLM latency (2 calls per bill candidate). Scale by consumer lag; keep
+  `MANDATE_MAX_CONCURRENCY` × replicas within the LLM rate limit and the DB pool.
+* Bank-agent: one row lock per mandate serialises that user's submissions only.

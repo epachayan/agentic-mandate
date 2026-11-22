@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Mandate.Bank.Domain/Mandate.Bank.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Mandate.Bank.Tests" /></ItemGroup>
+</Project>

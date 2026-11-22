@@ -1,0 +1,131 @@
+using Mandate.Bank.Domain;
+
+namespace Mandate.Bank.Application;
+
+/// <summary>The authenticated caller, from a validated access token.</summary>
+public sealed record CallerIdentity(string Subject, string ClientId, IReadOnlyList<string> Scopes);
+
+public sealed record OutboxMessage(long Id, string Subject, string MsgId, byte[] Payload);
+
+public sealed record IdempotencyRecord(string RequestHash, string PaymentId);
+
+public sealed record NewPayment(
+    Payment Payment,
+    string IdempotencyKey,
+    string RequestHash,
+    OutboxMessage Event,
+    long PeriodLimitMinor,
+    DateTimeOffset PeriodStart);
+
+public enum CreateStatus
+{
+    Created,
+    /// <summary>Same key, same request: the original payment is returned.</summary>
+    Replay,
+    /// <summary>Same key, different request.</summary>
+    KeyConflict,
+    /// <summary>The approval assertion's jti was already used by another payment.</summary>
+    ApprovalReplayed,
+    /// <summary>A concurrent payment used up the period limit between evaluation and commit.</summary>
+    PeriodLimitExceeded,
+}
+
+public sealed record CreateOutcome(CreateStatus Status, Payment? Payment);
+
+/// <summary>
+/// Persistence. Every method that changes state and emits an event does both in one transaction.
+/// </summary>
+public interface IPaymentStore
+{
+    Task<IdempotencyRecord?> FindIdempotencyAsync(string subject, string key, CancellationToken ct);
+
+    /// <summary>
+    /// Atomically: records the idempotency key, consumes the approval jti, re-checks the period
+    /// limit under a per-mandate lock, inserts the payment and enqueues its event.
+    /// </summary>
+    Task<CreateOutcome> CreateAcceptedAsync(NewPayment req, CancellationToken ct);
+
+    Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct);
+
+    /// <summary>Sum of accepted, submitted and settled amounts on the mandate since periodStart.</summary>
+    Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct);
+
+    Task<int> PriorSettledPaymentsAsync(string subject, string payeeId, CancellationToken ct);
+
+    /// <summary>Leases due, non-terminal payments (SKIP LOCKED) by pushing next_attempt_at out by lease.</summary>
+    Task<IReadOnlyList<Payment>> ClaimDueAsync(int limit, TimeSpan lease, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>Optimistic update; false if the version moved. Enqueues evt in the same transaction.</summary>
+    Task<bool> UpdateAsync(Payment p, long expectedVersion, OutboxMessage? evt, CancellationToken ct);
+
+    Task<IReadOnlyList<OutboxMessage>> ClaimOutboxAsync(int limit, TimeSpan lease, DateTimeOffset now, CancellationToken ct);
+
+    Task MarkPublishedAsync(IReadOnlyList<long> ids, CancellationToken ct);
+}
+
+public interface IRegistry
+{
+    Task<Payee?> GetPayeeAsync(string subject, string payeeId, CancellationToken ct);
+    Task<IReadOnlyList<Payee>> ListPayeesAsync(string subject, CancellationToken ct);
+    Task<MandateConsent?> GetMandateAsync(string subject, string mandateId, CancellationToken ct);
+    Task<IReadOnlyList<MandateConsent>> ListMandatesAsync(string subject, CancellationToken ct);
+}
+
+public interface IPolicyEngine
+{
+    /// <summary>Must not throw for policy outcomes; must fail closed on infrastructure errors.</summary>
+    Task<PolicyDecision> EvaluateAsync(PolicyInput input, CancellationToken ct);
+}
+
+public sealed record ApprovalCheck(bool Valid, string? Jti, string? Reason)
+{
+    public static ApprovalCheck Invalid(string reason) => new(false, null, reason);
+}
+
+public interface IApprovalVerifier
+{
+    Task<ApprovalCheck> VerifyAsync(string assertion, string subject, string intentHash, CancellationToken ct);
+}
+
+public sealed record ReceiptClaims(
+    string Subject, string PaymentId, string IntentHash, string Status, string? BankPaymentId,
+    string EndToEndId, string? ApprovalJti, string? Reason, DateTimeOffset IssuedAt)
+{
+    /// <summary>When the payment was accepted (contracts/tokens.md section 3, evidence.md).</summary>
+    public DateTimeOffset? AcceptedAt { get; init; }
+
+    /// <summary>The payment certificate the bank verified, when a delegation was presented.</summary>
+    public string? DelegationSerial { get; init; }
+}
+
+/// <summary>The verified delegation of an accepted payment, kept as dispute evidence.</summary>
+public sealed record AcceptedDelegation(string Header, string? Peer, string Serial, string? ParentSerial);
+
+public interface IReceiptSigner
+{
+    string Sign(ReceiptClaims c);
+}
+
+public sealed record BankInstruction(
+    string IdempotencyKey, MandateConsent Mandate, Payee Payee, PaymentIntent Intent, string EndToEndId);
+
+public enum BankOutcome
+{
+    Settled,
+    Pending,
+    Rejected,
+}
+
+public sealed record BankResult(BankOutcome Outcome, string? BankPaymentId, string? Reason);
+
+/// <summary>Nothing reached the bank, or the bank said "try again". Safe to retry.</summary>
+public sealed class BankTransientException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>The request may have reached the bank (timeout after send). Retry with the same idempotency key.</summary>
+public sealed class BankOutcomeUnknownException(string message, Exception? inner = null) : Exception(message, inner);
+
+public interface IBankAdapter
+{
+    Task<BankResult> SubmitAsync(BankInstruction i, CancellationToken ct);
+    Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct);
+}

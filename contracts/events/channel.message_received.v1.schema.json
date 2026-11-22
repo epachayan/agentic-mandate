@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mandate.internal/events/channel.message_received.v1.schema.json",
+  "title": "io.mandate.channel.message_received.v1 data",
+  "description": "A user message that arrived on a channel and is not an approval reply. Approval replies are consumed by the gateway and surface as approval.decided instead.",
+  "type": "object",
+  "required": ["channel", "message_id", "wa_id", "kind", "received_at"],
+  "properties": {
+    "channel": { "const": "whatsapp" },
+    "message_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "wa_id": { "type": "string", "pattern": "^[0-9]{6,15}$" },
+    "kind": { "enum": ["text", "unsupported"] },
+    "text": { "type": "string", "maxLength": 4096 },
+    "received_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,12 @@
+.git
+.venv
+.tools
+artifacts
+**/bin
+**/obj
+**/build
+**/*.egg-info
+**/__pycache__
+**/.pytest_cache
+contracts/testdata/generated
+deploy/compose/.state

@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: gomod
+    directory: /services/gateway-go
+    schedule: { interval: weekly }
+  - package-ecosystem: pip
+    directory: /services/orchestrator-py
+    schedule: { interval: weekly }
+  - package-ecosystem: nuget
+    directory: /services/bank-agent-cs
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs]
+    schedule: { interval: weekly }

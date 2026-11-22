@@ -1,0 +1,17 @@
+# Workload identities, issued by SPIRE through spire-controller-manager.
+# SPIFFE ID = spiffe://mandate.internal/ns/<namespace>/sa/<service account>.
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: mandate-workloads
+spec:
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}"
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: mandate
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [gateway, orchestrator, bank-agent, trust-authority, trust-operator]
+  ttl: 1h

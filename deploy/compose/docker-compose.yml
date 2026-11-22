@@ -1,0 +1,74 @@
+# Local stack: infrastructure + the three services and the trust authority, using the e2e fakes for WhatsApp, Google,
+# the LLM and the bank. SVIDs come from tests/e2e/pki.py (file mode, as spiffe-helper writes them).
+#   make dev-up    (generates keys and SVIDs into deploy/compose/.state, then docker compose up)
+name: mandate
+x-svid: &svid
+  SVID_MODE: files
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: dev, POSTGRES_MULTIPLE_DATABASES: "gateway,bank,orchestrator,trust" }
+    volumes: ["./initdb.sql:/docker-entrypoint-initdb.d/initdb.sql:ro"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 30 }
+  nats:
+    image: nats:2.12-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+  opa:
+    image: openpolicyagent/opa:1.10.1-static
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policy/payments.rego", "/policy/data/mandate_config.json"]
+    volumes: ["../../policy:/policy:ro"]
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.2
+    command: ["start-dev", "--http-port=8080"]
+    environment: { KC_BOOTSTRAP_ADMIN_USERNAME: admin, KC_BOOTSTRAP_ADMIN_PASSWORD: admin }
+    ports: ["8180:8080"]
+  jaeger:
+    image: jaegertracing/jaeger:2.1.0
+    ports: ["16686:16686"]
+  world:
+    build: { context: ../../tests/e2e, dockerfile: Dockerfile.world }
+    volumes: ["./.state/keys:/keys:ro"]
+  trust-authority:
+    build: { context: ../.., dockerfile: services/trust-go/Dockerfile }
+    depends_on: [postgres, nats, keycloak]
+    env_file: ./.state/trust.env   # TRUST_ENV=dev, DATABASE_URL, OIDC_*, ISSUER_IDS, WORKLOAD_SCOPES (see tests/e2e/run.sh)
+    environment:
+      <<: *svid
+      SVID_CERT_FILE: /svid/svid.pem
+      SVID_KEY_FILE: /svid/svid_key.pem
+      SVID_BUNDLE_FILE: /svid/bundle.pem
+      INTERMEDIATE_CERT_FILE: /delegation/intermediate.pem
+      INTERMEDIATE_KEY_FILE: /delegation/intermediate_key.pem
+      TRUST_BUNDLE_FILE: /delegation/bundle.pem
+      SIGNING_KEY_FILE: /delegation/signing_key.pem
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+    volumes: ["./.state/pki/trust-authority:/svid:ro", "./.state/pki/delegation:/delegation:ro"]
+  gateway:
+    build: { context: ../.., dockerfile: services/gateway-go/Dockerfile }
+    depends_on: [postgres, nats, keycloak, world]
+    env_file: ./.state/gateway.env
+    environment:
+      <<: *svid
+      SVID_CERT_FILE: /svid/svid.pem
+      SVID_KEY_FILE: /svid/svid_key.pem
+      SVID_BUNDLE_FILE: /svid/bundle.pem
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      DELEGATION_TRUST_BUNDLE_FILE: /delegation/bundle.pem
+      DELEGATION_REVOCATION_URL: "https://trust-authority:8443/v1/revocations"
+    volumes: ["./.state/pki/gateway:/svid:ro", "./.state/keys:/keys:ro", "./.state/pki/delegation:/delegation:ro"]
+    ports: ["8101:8080"]
+  bank-agent:
+    build: ../../services/bank-agent-cs
+    depends_on: [postgres, nats, opa, keycloak, world]
+    env_file: ./.state/bank.env
+    environment: { DELEGATION_TRUST_BUNDLE_FILE: /delegation/bundle.pem, DELEGATION_REVOCATION_URL: "https://trust-authority:8443/v1/revocations" }
+    volumes: ["./.state/pki/bank-agent:/run/spiffe:ro", "./.state/keys:/keys:ro", "./.state/pki/delegation:/delegation:ro"]
+  orchestrator:
+    build: ../../services/orchestrator-py
+    depends_on: [postgres, nats, keycloak, gateway, bank-agent, trust-authority]
+    env_file: ./.state/orchestrator.env
+    environment: { MANDATE_SVID_MODE: files, OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317, MANDATE_TRUST_URL: "https://trust-authority:8443" }
+    volumes: ["./.state/pki/orchestrator:/run/spiffe:ro"]
+    ports: ["8090:8080"]

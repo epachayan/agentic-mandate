@@ -1,0 +1,224 @@
+name: ci
+on:
+  push: { branches: ["**"] }
+  pull_request:
+permissions: { contents: read }
+# Each Go module builds on its own go.mod/go.sum, as the Docker images do; go.work is for editors.
+env: { GOWORK: "off" }
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache: false }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - run: pip install ruff==0.17.6
+      - run: ruff check .
+      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+      - run: for m in libs/go services/trust-go services/gateway-go; do (cd $m && golangci-lint run --config ../../.golangci.yml ./...) || exit 1; done
+      - run: dotnet format --verify-no-changes services/bank-agent-cs/tests/Mandate.Bank.Tests/Mandate.Bank.Tests.csproj
+
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache: false }
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: for m in libs/go services/trust-go services/gateway-go; do (cd $m && govulncheck ./...) || exit 1; done
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: pip install pip-audit && cd services/orchestrator-py && pip-audit .
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - run: dotnet list services/bank-agent-cs/tests/Mandate.Bank.Tests package --vulnerable --include-transitive | tee vuln.txt && ! grep -qiE "critical|high" vuln.txt
+
+  policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with: { version: 1.10.1 }
+      - run: opa fmt --fail policy && opa check --strict policy/payments.rego policy/payments_test.rego
+      - run: opa test -v --coverage --threshold 95 policy/payments.rego policy/payments_test.rego
+
+  gateway:
+    runs-on: ubuntu-24.04
+    services:
+      postgres: { image: "postgres:16", env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: gateway_test }, ports: ["5432:5432"],
+                  options: "--health-cmd pg_isready --health-interval 2s --health-retries 30" }
+    defaults: { run: { working-directory: services/gateway-go } }
+    steps:
+      - uses: actions/checkout@v7
+      # Service containers cannot take command arguments, and the JetStream tests need `-js`.
+      - name: Start NATS with JetStream
+        run: |
+          docker run -d --name nats -p 4222:4222 -p 8222:8222 nats:2.12 -js -m 8222
+          for i in $(seq 1 30); do
+            curl -fsS "http://localhost:8222/healthz?js-enabled-only=true" >/dev/null && exit 0
+            sleep 1
+          done
+          docker logs nats; exit 1
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache-dependency-path: "**/go.sum" }
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+        env:
+          MANDATE_TEST_PG_DSN: postgres://postgres@localhost:5432/gateway_test?sslmode=disable
+          MANDATE_TEST_NATS_URL: nats://localhost:4222
+      - uses: actions/upload-artifact@v7
+        with: { name: gateway-samples, path: contracts/testdata/generated/gateway-* }
+
+  libs-go:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: libs/go } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache-dependency-path: libs/go/go.sum }
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  trust:
+    runs-on: ubuntu-24.04
+    services:
+      postgres: { image: "postgres:16", env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: trust_test }, ports: ["5432:5432"],
+                  options: "--health-cmd pg_isready --health-interval 2s --health-retries 30" }
+    defaults: { run: { working-directory: services/trust-go } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache-dependency-path: "**/go.sum" }
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+        env:
+          MANDATE_TEST_PG_DSN: postgres://postgres@localhost:5432/trust_test?sslmode=disable
+      - uses: actions/upload-artifact@v7
+        with: { name: trust-samples, path: contracts/testdata/generated/trust-* }
+
+  bank-agent:
+    runs-on: ubuntu-24.04
+    needs: [gateway, trust]   # verifies the gateway's real approval assertion and Go-issued delegations
+    services:
+      postgres: { image: "postgres:16", env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: bank_test }, ports: ["5432:5432"],
+                  options: "--health-cmd pg_isready --health-interval 2s --health-retries 30" }
+    defaults: { run: { working-directory: services/bank-agent-cs } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: gateway-samples, path: contracts/testdata/generated }
+      - uses: actions/download-artifact@v8
+        with: { name: trust-samples, path: contracts/testdata/generated }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with: { version: 1.10.1 }
+      - run: opa run --server --addr 127.0.0.1:8181 ../../policy/payments.rego ../../policy/data/mandate_config.json &
+      - run: dotnet build -c Release -warnaserror tests/Mandate.Bank.Tests
+      - run: dotnet run -c Release --no-build --project tests/Mandate.Bank.Tests
+        env:
+          MANDATE_TEST_PG: Host=localhost;Username=postgres;Database=bank_test
+          MANDATE_TEST_OPA_URL: http://127.0.0.1:8181/
+      - uses: actions/upload-artifact@v7
+        with: { name: bank-samples, path: contracts/testdata/generated/bank-* }
+
+  orchestrator:
+    runs-on: ubuntu-24.04
+    services:
+      postgres: { image: "postgres:16", env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: orch_test }, ports: ["5432:5432"],
+                  options: "--health-cmd pg_isready --health-interval 2s --health-retries 30" }
+    defaults: { run: { working-directory: services/orchestrator-py } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -e '.[test]' mypy==2.4.1
+      - run: mypy
+      - run: pytest -q
+        env: { MANDATE_TEST_PG_URL: "postgresql://postgres@localhost:5432/orch_test" }
+
+  contracts:
+    runs-on: ubuntu-24.04
+    needs: [gateway, trust, bank-agent]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "*-samples", merge-multiple: true, path: contracts/testdata/generated }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: pip install 'jsonschema[format]' cryptography
+      - run: python contracts/tools/validate_delegation_vectors.py
+      - run: python contracts/tools/validate_delegation_vectors.py --mutations
+      - run: python contracts/tools/validate_samples.py gateway-message_received gateway-approval_decided bank-payment_accepted bank-payment_settled bank-payment_rejected trust-trust_revoked
+      - run: python contracts/tools/validate_trust_samples.py
+      - run: python contracts/tools/gen_merkle_vectors.py --check
+
+  e2e:
+    runs-on: ubuntu-24.04
+    needs: [policy, libs-go, gateway, trust, bank-agent, orchestrator, contracts]
+    services:
+      postgres: { image: "postgres:16", env: { POSTGRES_HOST_AUTH_METHOD: trust }, ports: ["55432:5432"],
+                  options: "--health-cmd pg_isready --health-interval 2s --health-retries 30" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache-dependency-path: "**/go.sum" }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with: { version: 1.10.1 }
+      - run: pip install -e 'services/orchestrator-py[test]' python-multipart && sudo apt-get install -y postgresql-client
+      - name: infrastructure
+        run: |
+          docker run -d --name nats -p 54222:4222 nats:2.12 -js
+          docker run -d --name kc -p 58080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4.2 start-dev
+          opa run --server --addr 127.0.0.1:58181 policy/payments.rego policy/data/mandate_config.json &
+          for i in $(seq 1 60); do curl -sf localhost:58080/realms/master >/dev/null && break; sleep 2; done
+      - run: tests/e2e/run.sh && python tests/e2e/journey.py
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: e2e-logs, path: /tmp/e2e/logs }
+
+  images:
+    runs-on: ubuntu-24.04
+    needs: [e2e]
+    if: github.ref == 'refs/heads/main'
+    permissions: { contents: read, packages: write, id-token: write }
+    strategy:
+      matrix:
+        # The Go services build from the repository root because they import libs/go.
+        svc: [{ name: gateway, dir: services/gateway-go, context: "." }, { name: orchestrator, dir: services/orchestrator-py, context: services/orchestrator-py },
+              { name: bank-agent, dir: services/bank-agent-cs, context: services/bank-agent-cs }, { name: trust, dir: services/trust-go, context: "." }]
+    steps:
+      - uses: actions/checkout@v7
+      # Provenance and SBOM attestations need a BuildKit (docker-container) builder.
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        id: push
+        with:
+          context: ${{ matrix.svc.context }}
+          file: ${{ matrix.svc.dir }}/Dockerfile
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/${{ github.repository_owner }}/mandate-${{ matrix.svc.name }}:${{ github.sha }}
+      - uses: sigstore/cosign-installer@v4.1.3
+      - run: cosign sign --yes ghcr.io/${{ github.repository_owner }}/mandate-${{ matrix.svc.name }}@${{ steps.push.outputs.digest }}

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Self-contained test runner (no xUnit dependency): dotnet run (project tests/Mandate.Bank.Tests).
+    Exit code is the number of failures, so CI treats it like any test command.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CA1822;CA2000;CA1861;CA1307;CA1310;CA1305;CA2201;CA1725;CA1869;CA1826;CA1001;CA1849;CA2234;CA1860</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Mandate.Bank.Api/Mandate.Bank.Api.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MandateOffline)' == 'true'">
+    <Reference Include="Vendor.IdentityModel"><HintPath>$(MandateVendorDir)/idm/bin/Debug/net10.0/Vendor.IdentityModel.dll</HintPath></Reference>
+    <Reference Include="Npgsql"><HintPath>$(MandateVendorDir)/npgsql/bin/Debug/net10.0/Npgsql.dll</HintPath></Reference>
+    <Reference Include="Vendor.Nats"><HintPath>$(MandateVendorDir)/nats/bin/Debug/net10.0/Vendor.Nats.dll</HintPath></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(MandateOffline)' != 'true'">
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>

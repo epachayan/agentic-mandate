@@ -1,0 +1,41 @@
+# Deployment
+
+| Path | Purpose |
+|---|---|
+| `keycloak/configure.py` | idempotent Keycloak 26 realm setup: clients, scopes, audience mappers, token exchange |
+| `k8s/base/` | Kubernetes manifests for the three services, SPIRE identities, NetworkPolicies, OTel collector |
+| `k8s/overlays/production/` | production overlay; values marked `REPLACE_ME` must come from your secret manager |
+| `compose/` | local stack (infrastructure + services, external APIs faked) for development |
+
+## Keycloak
+
+```sh
+KC_URL=https://idp.example KC_ADMIN=admin KC_ADMIN_PASSWORD=... \
+  python deploy/keycloak/configure.py \
+    --redirect-uri https://agent.example/link/callback \
+    --agent-jwks-url https://agent.example/.well-known/jwks.json
+```
+
+`--agent-secret` and `--dev-user` exist for development only; production uses `private_key_jwt`.
+
+## Kubernetes
+
+```sh
+kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production
+# or: kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production
+```
+
+What the manifests provide: SPIFFE identities per service account (`ClusterSPIFFEID`), PDBs and
+zone spreading, HPA on CPU (gateway, bank agent), KEDA on JetStream consumer lag (orchestrator),
+default-deny NetworkPolicies, restricted pod security (non-root, read-only root FS, no
+capabilities), secrets as projected files, migrations as Argo CD PreSync Jobs.
+
+No secret values live in these manifests. Provision them with External Secrets / KMS; see
+`docs/operations.md` for key rotation and `docs/design.md` §11 for the topology.
+
+## Compose
+
+`compose/docker-compose.yml` runs Postgres, NATS, OPA, Keycloak, Jaeger, the fakes and the three
+services. It expects keys, SVIDs and env files in `compose/.state/` (git-ignored), generated with
+`tests/e2e/pki.py` and `openssl` as in `tests/e2e/run.sh`. The `dev`/`admin` passwords in the
+compose file are for local containers only.

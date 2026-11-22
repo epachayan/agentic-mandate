@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Mandate.Bank.Application/Mandate.Bank.Application.csproj" />
+    <EmbeddedResource Include="Migrations/*.sql" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MandateOffline)' != 'true'">
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="NATS.Net" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MandateOffline)' == 'true'">
+    <Reference Include="Npgsql"><HintPath>$(MandateVendorDir)/npgsql/bin/Debug/net10.0/Npgsql.dll</HintPath></Reference>
+    <Reference Include="Vendor.Nats"><HintPath>$(MandateVendorDir)/nats/bin/Debug/net10.0/Vendor.Nats.dll</HintPath></Reference>
+    <Reference Include="Vendor.IdentityModel"><HintPath>$(MandateVendorDir)/idm/bin/Debug/net10.0/Vendor.IdentityModel.dll</HintPath></Reference>
+  </ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Mandate.Bank.Tests" /></ItemGroup>
+</Project>

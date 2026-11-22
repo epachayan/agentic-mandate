@@ -1,0 +1,19 @@
+FROM golang:1.27.0-bookworm AS go
+FROM openpolicyagent/opa:1.10.1-static AS opa
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-venv postgresql-client curl openssl ca-certificates gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=go /usr/local/go /usr/local/go
+COPY --from=opa /opa /usr/local/bin/opa
+ENV PATH=/opt/venv/bin:/usr/local/go/bin:$PATH \
+    PYTHONUNBUFFERED=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 GOMAXPROCS=2
+WORKDIR /work
+COPY services/orchestrator-py/pyproject.toml services/orchestrator-py/README.md services/orchestrator-py/
+COPY services/orchestrator-py/src services/orchestrator-py/src
+RUN python3 -m venv /opt/venv && pip install --disable-pip-version-check './services/orchestrator-py[test]' python-multipart
+COPY . .
+RUN cd services/gateway-go && go build ./cmd/gateway
+RUN cd services/trust-go && go build ./cmd/trust
+RUN dotnet build services/bank-agent-cs/src/Mandate.Bank.Api --nologo -v quiet
+CMD ["bash", "-c", "trap 'bash tests/e2e/stop.sh' EXIT; bash tests/e2e/run.sh && python tests/e2e/journey.py"]

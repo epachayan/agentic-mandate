@@ -1,0 +1,73 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - { name: ghcr.io/epachayan/mandate-gateway, newTag: "1.0.0" }
+  - { name: ghcr.io/epachayan/mandate-orchestrator, newTag: "1.0.0" }
+  - { name: ghcr.io/epachayan/mandate-bank-agent, newTag: "1.0.0" }
+  - { name: ghcr.io/epachayan/mandate-trust, newTag: "1.0.0" }
+configMapGenerator:
+  - name: gateway-config
+    literals:
+      - MANDATE_ENV=production
+      - NATS_URL=nats://nats.nats.svc:4222
+      - NATS_STREAM_REPLICAS=3
+      - OIDC_ISSUER=https://id.mandate.example/realms/mandate
+      - OIDC_JWKS_URL=https://id.mandate.example/realms/mandate/protocol/openid-connect/certs
+      - WHATSAPP_PHONE_NUMBER_ID=REPLACE_ME
+      - WHATSAPP_VERIFY_TOKEN=REPLACE_ME_FROM_SECRET_MANAGER
+      - GOOGLE_CLIENT_ID=REPLACE_ME.apps.googleusercontent.com
+      - GOOGLE_REDIRECT_URL=https://hooks.mandate.example/oauth/google/callback
+      - SMTP_ADDR=email-smtp.ap-south-1.amazonaws.com:587
+      - SMTP_FROM=Mandate <no-reply@mandate.example>
+      - LINK_BASE_URL=https://agent.mandate.example/link/
+      - CREDENTIAL_KEK_ACTIVE=k2026a
+      - DELEGATION_MODE=enforce
+      - DELEGATION_TRUST_ISSUER=https://trust-authority.mandate.example
+  - name: orchestrator-config
+    literals:
+      - MANDATE_ENV=production
+      - MANDATE_NATS_URL=nats://nats.nats.svc:4222
+      - MANDATE_OIDC_ISSUER=https://id.mandate.example/realms/mandate
+      - MANDATE_OIDC_TOKEN_ENDPOINT=https://id.mandate.example/realms/mandate/protocol/openid-connect/token
+      - MANDATE_OIDC_AUTHORIZE_ENDPOINT=https://id.mandate.example/realms/mandate/protocol/openid-connect/auth
+      - MANDATE_OIDC_JWKS_URL=https://id.mandate.example/realms/mandate/protocol/openid-connect/certs
+      - MANDATE_CLIENT_AUTH=private_key_jwt
+      - MANDATE_CLIENT_KEY_ID=agent-2026a
+      - MANDATE_LINK_REDIRECT_URI=https://agent.mandate.example/link/callback
+      - MANDATE_PUBLIC_BASE_URL=https://agent.mandate.example
+      - MANDATE_VAULT_ACTIVE=k2026a
+      - MANDATE_GATEWAY_URL=https://gateway.mandate.svc:8443
+      - MANDATE_BANK_URL=https://bank-agent.mandate.svc:8443
+      - MANDATE_LLM_MODEL=claude-sonnet-4-5
+      - DELEGATION_MODE=enforce
+      - MANDATE_TRUST_URL=https://trust-authority.mandate.svc:8443
+  - name: bank-agent-config
+    literals:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - Bank__Issuer=https://id.mandate.example/realms/mandate
+      - Bank__GatewayJwksUrl=https://gateway.mandate.svc:8443/.well-known/jwks.json
+      - Bank__NatsUrl=nats://nats.nats.svc:4222
+      - Bank__VrpApiBase=https://ob.bank.example/open-banking/v3.1/pisp/
+      - Bank__VrpTokenEndpoint=https://as.bank.example/token
+      - Bank__VrpClientId=REPLACE_ME
+      - Bank__VrpTokenAudience=https://as.bank.example
+      - Bank__VrpSigningKeyId=REPLACE_ME
+      - Bank__VrpJwsIssuer=REPLACE_ME_ORG_ID/REPLACE_ME_SOFTWARE_ID
+      - DELEGATION_MODE=enforce
+      - DELEGATION_TRUST_ISSUER=https://trust-authority.mandate.example
+  - name: trust-authority-config
+    literals:
+      - TRUST_ENV=production
+      - NATS_URL=nats://nats.nats.svc:4222
+      - NATS_REPLICAS=3
+      - OIDC_ISSUER=https://id.mandate.example/realms/mandate
+      - OIDC_JWKS_URL=https://id.mandate.example/realms/mandate/protocol/openid-connect/certs
+      - LIST_ISSUER=https://trust-authority.mandate.example
+      - AMOUNT_CAPS=INR=REPLACE_ME_MINOR_UNITS
+      - CURRENCIES=INR
+patches:
+  - target: { kind: Deployment, name: gateway }
+    patch: |-
+      - { op: replace, path: /spec/replicas, value: 4 }

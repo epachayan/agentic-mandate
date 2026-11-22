@@ -1,0 +1,295 @@
+# Design decisions
+
+Short records of the choices that shape the system, and what was traded away.
+
+**D1. The LLM extracts; it never decides.** A fixed LangGraph state machine, not a ReAct agent
+choosing tools. The model fills two schemas (intent classification, bill fields). Payee, amount
+checks, policy and approval are deterministic. *Trade-off:* less flexible conversations; new
+capabilities are new graph nodes, reviewed like code.
+
+**D2. Payees only from the bank registry.** An account number in an email is never used. This
+removes the largest fraud class (invoice redirection) at the cost of a setup step for each new
+biller.
+
+**D3. Separation of duties across three services.** Approval signing (gateway), workflow
+(orchestrator) and payment execution (bank agent) hold disjoint secrets. *Trade-off:* more
+moving parts and cross-service contracts, which is why the contracts are tested in CI.
+
+**D4. Approvals are signed by the party that saw the human.** The gateway verified the webhook
+and the phone number, so it signs; the bank agent verifies against the gateway's JWKS, not the
+orchestrator's word. The intent hash ties the approval to one exact payment.
+
+**D5. RFC 8693 exchange per call instead of one broad token.** Each call gets a token for one
+audience and one scope. *Trade-off:* an extra token-endpoint call per audience/scope pair, cached
+until expiry.
+
+**D6. Policy in OPA, evaluated by the bank agent only.** One decision point, beside the money.
+The orchestrator asks the bank agent to evaluate (dry run) instead of evaluating itself, so the
+two can never disagree.
+
+**D7. NATS JetStream + transactional outbox.** JetStream gives durable consumers, dedupe windows
+and backoff with a small operational footprint; Kafka would also work. The outbox removes
+dual-write failure modes.
+
+**D8. Postgres everywhere.** Store, queue lease (`SKIP LOCKED`), advisory locks and LangGraph
+checkpoints in one well-understood system per service. No Redis.
+
+**D9. SPIFFE via files for C# and Python.** No official .NET SPIFFE SDK; py-spiffe is not yet
+mature. spiffe-helper's file contract is the supported path; Go uses go-spiffe natively.
+
+**D10. Open Banking VRP as the reference bank adapter.** A published, FAPI-secured standard with
+pre-authorised mandates that fit agent-initiated payments. Indian rails (UPI AutoPay, e-mandate
+via a sponsor bank) plug in behind `IBankAdapter`.
+
+**D11. Self-contained C# test runner.** The bank agent's tests use a ~100-line runner instead of
+xUnit so the suite builds where NuGet is unavailable. Swapping to xUnit is mechanical
+(`[Test]` → `[Fact]`, `Assert` names match).
+
+**D12. Hand-written canonicalisation (RFC 8785 subset).** ~30 lines per language for a flat
+object of strings, held to shared golden vectors; general JSON encoders escape differently and
+would silently break the hash.
+
+## Agent Trust Layer (D13 to D22)
+
+Wire format: contracts/delegation.md. Outcome: docs/trust-layer/REPORT.md.
+
+**D13. Agent certificates: X.509 path of depth 3, lineage by `parent_serial`.** Every agent
+certificate (run and payment) is signed by the trust authority intermediate (CA true, pathLen 0);
+the payment sub-agent points at its run agent through the signed claim `parent_serial`, and the
+parent certificate travels with it as evidence. *Rejected:* making the run certificate a CA so the
+payment certificate chains under it. That needs a per-run signing key in the orchestrator, lets a
+compromised orchestrator mint children the trust authority never sees (no audit, no revocation
+record) and X.509 path validation cannot express scope or amount narrowing anyway. *Rejected:* a
+bearer JWS chain or Biscuit-style token. Both are simpler to parse, and Biscuit has attenuation
+built in, but neither matches how platform teams already operate a PKI (roots, intermediates,
+revocation lists, path validation), Biscuit has no mature C# implementation, and a JWS chain would
+be a fourth signed-token format beside access tokens, approvals and receipts. *Trade-off:* custom
+extension parsing and revocation are ours to get right, so all verifiers are held to one set of
+golden vectors (D21). Lineage depth is structural (run, then payment) and has no setting.
+
+**D14. Claims in a critical private extension, OID `2.25.319905057644264469046240087723214167632`.**
+Under the UUID arc (ITU-T X.667), so no registration is needed. Value: canonical UTF-8 JSON
+(sorted keys, no whitespace, no floats) in an OCTET STRING, version `v` = 1. Critical, so a
+verifier that does not understand it must reject the certificate rather than ignore the limits.
+A new claim format is `v` = 2 under the same OID; verifiers reject unknown versions.
+
+**D15. Scopes come from a fixed table in code; the model can only pick a row.** The orchestrator
+maps the classified intent to one of two rows (pay-bill: `mail:read approvals:request notify:send
+payees:read payments:initiate`; anything else: `notify:send`). The classification is model output,
+so the model can choose the wider row, but it can never add a scope, and the wider row grants
+exactly what the pay-bill graph already does today; payee, amount, policy and approval remain
+deterministic (D1). The run certificate is therefore issued right after classification inside
+`understand`, not before it. The trust authority caps every row with a per-workload allow-list.
+
+**D16. Run agents carry the run's ceiling and currency.** A run certificate with
+`payments:initiate` carries `currency` and `max_amount_minor` from orchestrator configuration
+(never model output), capped by the trust authority. This gives the payment sub-agent something to
+narrow against, so `ceiling_exceeds_parent` and `currency_mismatch_parent` are real checks rather
+than checks that cannot fail. The payment certificate's ceiling equals the code-validated amount.
+
+**D17. Two revocation scopes.** `delegations:revoke` (orchestrator) revokes by serial or run_id
+only certificates whose `workload` equals the caller's mTLS SPIFFE ID; it is how a run cleans up
+at its terminal state. `delegations:revoke_any` (operator client, operator SPIFFE ID only) revokes
+by anything, including by sub or by workload, which is the kill switch. *Why:* the orchestrator
+must be able to end its own runs, and must not be able to revoke another workload or a user wholesale.
+
+**D18. Revocation model and staleness bound.** Revoked serials go on a signed list (JWS, monotonic
+`number`, re-signed every 5 s); verifiers refresh every 10 s, also apply `trust.revoked.v1` events
+at once, and fail closed when their newest list is older than 30 s. Revoking a run revokes its
+payment certificates. Revoking by sub or workload can add a block (`block_until`, at most 24 h) so
+the trust authority also refuses new certificates (`principal_blocked`); the durable kill switch for
+a user remains disabling the user in Keycloak. Issuance under a revoked, expired or foreign parent
+is refused (`parent_invalid`). *Bound:* a revoked certificate stops working within 30 s
+(staleness) in the worst case, about 1 s on the event path; a lost propagation is further bounded
+by the TTLs (30 min run, 10 min payment). Renewal issues a new serial and does not revoke the old
+one (in-flight calls may still carry it); it expires on its own, and revoking by run_id covers all
+serials of the run.
+
+**D19. Bind certificates to the mTLS peer, not per-run proof of possession.** The `workload` claim
+must equal the mTLS peer's SPIFFE ID, and the certificate's public key is the caller's SVID key at
+issuance. No per-run private key exists anywhere. *Residual risk:* anything that can present the
+orchestrator's SVID can present any unexpired orchestrator delegation it has copied, so a
+compromised orchestrator pod can replay its own runs' certificates until they expire or are
+revoked. The certificates still cannot exceed their ceilings, payees and scopes, and the approval
+and registry controls (D2, D4) still apply. Per-run proof of possession is future work; recording
+the SVID key now lets a later version require it.
+
+**D20. Header encoding: comma-separated base64url DER.** `Mandate-Delegation: leaf,[parent,]
+intermediate`, base64url without padding, at most 8 KiB. *Changed from the brief*, which wrapped a
+JSON array of base64url strings in a second base64url: that adds about a third to the size for no
+gain. The presented intermediate must be byte-identical to one in the trust bundle, so a verifier
+never builds a path through anything it was not given out of band.
+
+**D21. Four verifiers, one set of golden vectors.** Python (reference), Go, C# and later the gateway
+each implement contracts/delegation.md section 6, as D12 did for canonical hashing: a shared
+library across three languages is not possible, and one hand-written verifier per language is small
+enough to review. Every vector's expected reason comes from how it was constructed; a mutation
+check (remove one rule, watch a vector fail) is run for every rule in every implementation.
+
+**D22. Rollout: `DELEGATION_MODE` = off, observe, enforce.** The environment variable is the only
+source of the mode; the bank agent passes it to OPA as `input.delegation.mode`, and Rego reads it
+from there (not from `data.mandate_config`), so policy and service can never disagree. `observe`
+verifies, logs and counts but never rejects; production start-up refuses `off`; CI e2e runs in
+`enforce`. Inputs without a delegation object keep today's policy behaviour.
+
+*D14 addendum (CC-3). Go cannot handle the UUID-arc OID.* Go's crypto/x509 (through 1.27) refuses
+to parse, and cannot create, a certificate whose extension OID has an arc above the int range.
+The contract keeps the standards-conformant OID. Go swaps it for an equal-length placeholder
+under the ITU-T example arc 2.999 before parsing (offsets and signed bytes unchanged; signatures are
+checked over the original TBS) and, when issuing, builds with the placeholder and re-signs the TBS
+after swapping the real OID in (services/trust-go/pkg/delegation/oidshim.go). Input that already
+contains the placeholder is rejected. Python and C# use the real OID. *Alternative:* an IANA
+Private Enterprise Number arc (free, but a registration step) would remove the shim; swap the OID
+in contracts/delegation.md, the generator and the shim constants if one is obtained.
+
+*D21 addendum (CC-3). Small utilities are copied, not shared.* services/trust-go copies the gateway's
+internal/auth, internal/tlsx and internal/telemetry rather than extracting a shared module: they are
+small, each service's module stays independent (own go.mod, own release), and a shared module would
+couple the gateway's release to the trust authority's. Each copy names its source in a header comment.
+(Superseded by D28.)
+
+*D20 addendum (owner override, OVERRIDES 9c). Header is a JSON array of base64url DER strings.*
+The owner chose `["<leaf>","<parent>","<intermediate>"]` with no outer encoding over the
+comma-separated form first proposed here; both avoid the doubled base64. Measured: about 3 KB for a
+payment chain. All four implementations and the vectors use the JSON form.
+
+*D18 addendum (owner override, OVERRIDES 9a). The kill switch always blocks.* Revoking by sub or by
+workload now always records a block that the trust authority consults at issuance
+(`principal_blocked`): for `block_until` when given, otherwise 24 hours, renewable by revoking again.
+Disabling the user in Keycloak remains the durable stop.
+
+*Open (owner override, OVERRIDES 5, rule 6).* The owner's list puts "no duplicate extensions" in
+rule 6 (`bad_extension`). Go's crypto/x509 refuses to parse such a certificate at all, so every
+implementation checks for duplicates in R1 (`malformed`) instead, before any X.509 parsing. Kept
+pending the owner's decision; recorded in the build log.
+
+*D23 (CX-1 part B, owner: "all findings, safest reading"). Strict readings where the contract did
+not decide.* Recorded per finding id (security review findings CXR-01 to CXR-27):
+- R1 also covers DER strictness of extensions (no encoded DEFAULT such as critical FALSE or cA
+  FALSE; BasicConstraints, KeyUsage, SubjectAltName, SKI and AKI values are exactly one DER value; a
+  pathLenConstraint only with cA TRUE) and requires TBSCertificate.signature byte-identical to
+  signatureAlgorithm (CXR-22, CXR-13). R1 and R2 compare encoded Names byte for byte (CXR-25).
+- R2 enforces the agent profile of section 2: BasicConstraints critical; KeyUsage present, critical,
+  exactly digitalSignature (CXR-15). Not enforced: the intermediate's KeyUsage (one shared vector
+  bundle cannot carry a negative case) and the subject O/OU/CN naming (no security effect).
+  Addendum (CX-5, owner 2026-11-21): both are now enforced in R2 (`untrusted_path`). CX-2 gave
+  vectors their own trust bundle, which removes the first objection: the intermediate's KeyUsage
+  is present, critical, exactly keyCertSign and cRLSign; an agent subject is exactly O=Mandate,
+  OU=agent, CN=<serial_hex> (PrintableString, as Go emits, or UTF8String). Vector
+  `cx2_name_other_type_kept` moved from accept to `untrusted_path` deliberately.
+- R7 also ties a payment chain's parent SAN to the parent's claims (CXR-08, OVERRIDES 9d).
+- R9: a list more than 30 s in the future is not fresh; consumers also check the list's iss
+  (DELEGATION_TRUST_ISSUER) (CXR-05). A list with the number already held only refreshes freshness
+  and adds serials; the number moves on additions, expiry pruning keeps it (CXR-14).
+- Unknown non-critical extensions stay allowed whatever their OID; the Go shim swaps OIDs only in
+  extnID fields (CXR-12, CXR-23).
+- The idempotent-replay exception tolerates expiry only, and the payment status read is gated the
+  same way (CXR-03, CXR-16).
+- Events are read from JetStream with an ordered consumer; the signed list stays authoritative
+  (CXR-20). Production refuses an unset DELEGATION_MODE (CXR-21).
+
+*D24 (CX-3). The gateway enforces delegations.* The gateway carries a byte-identical copy of the Go
+verifier (internal/delegation, held to the trust authority's by a drift test) and checks
+`Mandate-Delegation` after the token middleware on the routes that act for a run: mail search and
+read and the Google connection (`mail:read`), approval requests (`approvals:request`) and
+notifications (`notify:send`). The rejection types are `delegation_missing`, `delegation_invalid`
+and `delegation_revoked` (403), with the verifier's reason in the detail. Link invites have no run
+and are not gated. The revocation cache is a Go port of the bank's with the same CX-1 rules.
+PLAN risk 9 resolved as recommended: in enforce a reply without an accepted delegation (the trust
+authority was down, or an unsupported message outside any run) is not sent; the orchestrator ends
+the run and logs the reason. The price is a silent failure for the user during a trust authority
+outage; the alternative (letting `notify:send` through without a delegation) would let a
+compromised orchestrator message any linked user. Addendum (owner 2026-11-21): kept as decided,
+with no gateway exception. Each refused reply now increments
+`mandate_orchestrator_replies_refused_total{reason}`, so the silent failure pages an operator
+(docs/operations.md, "Replies refused by the gateway").
+
+*D25 (CX-3 Task B, owner: "bank plus trust proof"; CX-5 skipped). Dispute evidence.* The bank agent
+is the custodian: with each accepted payment it keeps the delegation it verified (header, mTLS
+peer, payment and parent serials) and the approval assertion, and its receipt signs `accepted_at`
+and `delegation_serial`, so evidence cannot pair the receipt with another delegation or move the
+acceptance time. `GET /v1/payments/{id}/evidence` assembles the bundle (contracts/evidence.md) with
+the trust authority's `GET /v1/audit/proof` (the log from the first issuance of the serials to the
+head, with a checkpoint signed over exactly its last entry). The export is not delegation-gated:
+it must stay readable after the run's certificates expire or are revoked, and it is the token
+subject's own read-only record. `tools/mandate-verify` checks a bundle offline with public keys
+only. Without CX-5 the audit proof is a hash-chain segment that grows with the log (capped at
+10,000 entries); a Merkle tree would make it logarithmic. (Superseded in part: D26 adds the Merkle
+tree and evidence version 2; D27 makes the export operator only.)
+
+*D26 (CX-5, owner 2026-11-21: "all features"). A Merkle tree over the audit log.* Background, in
+brief: RFC 6962 (Certificate Transparency) and its successor RFC 9162 describe an append-only log
+whose state is summarised by one hash, the root of a binary Merkle tree over all entries, signed
+with the tree size as a "signed tree head". Leaves and interior nodes are hashed with different
+one-byte prefixes, so a leaf can never be passed off as a node. Two short proofs, each logarithmic
+in the size of the log, then replace reading the log. An inclusion proof (audit path) shows that
+an entry sits at a given position in the tree a signed head describes. A consistency proof shows
+that the tree behind an older signed head is a prefix of the tree behind a newer one, which is how
+a monitor learns the log was only appended to and never rewritten. Decision:
+- The hash chain (section 9) stays. Existing rows and tests remain valid and nothing is migrated
+  destructively. The tree is built beside it over the same entries, with the leaf input being the
+  entry's `entry_hash`. A proven leaf therefore also proves the whole chain segment before it,
+  which lets an evidence segment stop at the payment's acceptance and stay small however much the
+  log grows (evidence version 2).
+- Storage keeps only complete aligned subtrees (`audit_merkle_nodes`, migration 0003), written in
+  the audit append's own transaction under the same advisory lock. Any root or proof is computed
+  from O(log n) stored nodes fetched in one query. `trust migrate` backfills rows older than the
+  migration and is idempotent.
+- Every checkpoint is a signed tree head. The payload adds `tree_size` and `root_hash`; the
+  existing fields stay, so older readers still work. `GET /v1/audit/inclusion` and
+  `GET /v1/audit/consistency` serve the two proofs to mTLS peers on the checkpoint's allow-list.
+- Rejected: replacing the chain outright. It would rewrite the hashed form of stored rows, and the
+  chain is what keeps an evidence segment checkable entry by entry.
+- Rejected: storing every interior node. Incomplete right edges change on every append, so they
+  are recomputed instead.
+- Verified against vectors from a separate, naive Python implementation of the RFC definitions
+  (it pins the RFC 6962 eight-leaf reference root), with tamper tests, a test that a consistency
+  proof fails after history is rewritten, and a mutation check for every structural check in both
+  verifiers.
+
+*D27 (owner 2026-11-21). Dispute evidence is exported to operators only.* Supersedes the access
+paragraph of D25; the custodian, the contents and the receipt claims are unchanged.
+`GET /v1/payments/{id}/evidence?sub=` requires three things: an mTLS peer in
+`Bank:EvidenceOperatorIds` (default the trust-operator SPIFFE ID, which the bank's handshake now
+also accepts), a token whose client is in `Bank:EvidenceAgents` (default `mandate-operator`), and
+the scope `evidence:read`. The operator names the user the dispute is about, and a payment of
+anyone else is 404. Each export is logged with operator, peer and subject. Keycloak gives
+`evidence:read` (audience bank-agent) to the operator client only, never to the agent client. The
+operator client is not an allowed agent, so the operator peer can do nothing else at the bank; the
+NetworkPolicy admits the operator Job on 8443. The export asks the trust authority for
+`?until=<accepted_at>` and returns evidence version 2 (D26). Why: under D25 any holder of a user's
+`payments:initiate` token could read that user's whole dispute record, including the approval
+assertion, and that includes a compromised orchestrator. Disputes are an operator process, and the
+user-facing path is the operator acting on a complaint. Rejected: a delegation-gated export (the
+certificates are expired or revoked by the time of a dispute), and a new bank audience for
+operators (the existing bank audience with a dedicated scope and a peer check is enough).
+
+*D28 (refactor, owner 2026-11-22). Shared Go code lives in one module, libs/go.* The verifier, token
+validation, SPIFFE TLS, telemetry, RFC 9457 problem writing and the revocation list's wire names
+were copied between the gateway and the trust authority (D21) and held together by a drift test. A
+copy plus a test that detects divergence still means two places to review and fix, and a fix
+landing in only one of them was a real risk for security-critical parsing. Now both services
+import `github.com/epachayan/agentic-mandate/libs/go` through a `replace ../../libs/go` directive, so each
+service keeps its own go.mod and builds alone. A root go.work exists for editors only: builds, tests,
+CI and images run with GOWORK=off, because a workspace hides go.sum gaps (found while doing this:
+`go work sync` raised the gateway's pgx version without updating its go.sum). The Go images now
+build from the repository root (`docker build -f services/<svc>/Dockerfile .`). Cost: the two
+services release together when libs/go changes, which they did in practice anyway.
+
+*D29 (refactor, owner 2026-11-22). One layering and one vocabulary in every service.* Before the
+refactor, business rules sat in HTTP handlers (the trust authority's issuance, the bank's evidence
+export), stores were one large interface each, the C# verifier was one 1,116-line class with a
+251-line method, and names varied between services (Cert, Idem, Sub, API, kw, dlg). For a codebase
+that security reviewers are expected to read, each rule should live in one place and be tested
+there. Now every service has the same layers (transport, use cases, domain, infrastructure, see
+CONTRIBUTING "Code structure and naming"): handlers parse, call one use case and map its result;
+stores are composed of role interfaces and consumers depend on the role they use; every rule of the
+delegation verifier is its own method; and identifiers follow one glossary. The refactor changed
+no behaviour: wire formats, contracts, vectors, problem types, statuses and audit hashes are
+byte-identical, the 152 golden vectors and the 844-case three-way differential pass unchanged, and
+existing tests changed only where a symbol was renamed or moved. Linters enforce the rest: ruff
+and mypy for Python, golangci-lint (with revive doc comments and a complexity bound) for Go, and
+dotnet format for C#. Rejected: a rewrite of the verifier per language into a shared generated
+form (the three independent implementations are the point of the differential test), and
+standards changes (C2SP checkpoints, RFC 8785 audit hashing) in the same branch, which go to a
+later branch so the refactor stays checkable as a pure refactor.

@@ -1,0 +1,10 @@
+// Workspace for editors only. Builds, tests, CI and the Docker images run with GOWORK=off so each
+// module is checked against its own go.mod and go.sum (the services reach libs/go through a
+// replace directive). Do not run `go work sync`: it edits module files without updating go.sum.
+go 1.26.0
+
+use (
+	./libs/go
+	./services/gateway-go
+	./services/trust-go
+)

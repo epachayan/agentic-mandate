@@ -1,0 +1,146 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gateway-migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gateway-migrate }
+    spec:
+      serviceAccountName: gateway
+      restartPolicy: OnFailure
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/epachayan/mandate-gateway:latest
+          args: [migrate]
+          envFrom: [{ secretRef: { name: gateway-db } }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gateway }
+    spec:
+      serviceAccountName: gateway
+      terminationGracePeriodSeconds: 30
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app.kubernetes.io/name: gateway } } }
+      containers:
+        - name: gateway
+          image: ghcr.io/epachayan/mandate-gateway:latest
+          args: [serve]
+          ports:
+            - { name: public, containerPort: 8080 }
+            - { name: internal, containerPort: 8443 }
+          env:
+            - { name: SVID_MODE, value: workload-api }
+            - { name: SPIFFE_ENDPOINT_SOCKET, value: "unix:///spiffe-workload-api/spire-agent.sock" }
+            - { name: ALLOWED_CALLER_IDS, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator,spiffe://mandate.internal/ns/mandate/sa/bank-agent" }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
+            - { name: OTEL_EXPORTER_OTLP_INSECURE, value: "true" }
+            - { name: APPROVAL_SIGNING_KEY_FILE, value: /secrets/approval/key.pem }
+            - { name: WHATSAPP_APP_SECRET_FILE, value: /secrets/whatsapp/app-secret }
+            - { name: WHATSAPP_ACCESS_TOKEN_FILE, value: /secrets/whatsapp/access-token }
+            - { name: GOOGLE_CLIENT_SECRET_FILE, value: /secrets/google/client-secret }
+            - { name: SMTP_PASSWORD_FILE, value: /secrets/smtp/password }
+            - { name: CREDENTIAL_KEKS_FILE, value: /secrets/kek/keys }
+            - { name: DELEGATION_TRUST_BUNDLE_FILE, value: /secrets/delegation/bundle.pem }
+            - { name: DELEGATION_REVOCATION_URL, value: "https://trust-authority.mandate.svc:8443/v1/revocations" }
+          envFrom:
+            - configMapRef: { name: gateway-config }
+            - secretRef: { name: gateway-db }
+          readinessProbe: { httpGet: { path: /readyz, port: public }, periodSeconds: 5, failureThreshold: 3 }
+          livenessProbe: { httpGet: { path: /healthz, port: public }, periodSeconds: 10, failureThreshold: 6 }
+          startupProbe: { httpGet: { path: /healthz, port: public }, periodSeconds: 2, failureThreshold: 30 }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: spire-agent-socket
+          csi: { driver: csi.spiffe.io, readOnly: true }
+        - name: secrets
+          projected:
+            sources:  # populated by External Secrets Operator from the cloud secret manager / KMS
+              - secret: { name: gateway-approval-key, items: [{ key: key.pem, path: approval/key.pem }] }
+              - secret: { name: gateway-whatsapp, items: [{ key: app-secret, path: whatsapp/app-secret }, { key: access-token, path: whatsapp/access-token }] }
+              - secret: { name: gateway-google, items: [{ key: client-secret, path: google/client-secret }] }
+              - secret: { name: gateway-smtp, items: [{ key: password, path: smtp/password }] }
+              - secret: { name: gateway-kek, items: [{ key: keys, path: kek/keys }] }
+              - secret: { name: delegation-trust-bundle, items: [{ key: bundle.pem, path: delegation/bundle.pem }] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector: { app.kubernetes.io/name: gateway }
+  ports:
+    - { name: public, port: 8080, targetPort: public }
+    - { name: internal, port: 8443, targetPort: internal }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gateway
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: gateway }
+  minReplicas: 3
+  maxReplicas: 30
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 300 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gateway
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+---
+# Only the webhook and OAuth callback are public. Everything else stays in-cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gateway-public
+  annotations:
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [hooks.mandate.example], secretName: hooks-tls }]
+  rules:
+    - host: hooks.mandate.example
+      http:
+        paths:
+          - { path: /webhooks/whatsapp, pathType: Exact, backend: { service: { name: gateway, port: { name: public } } } }
+          - { path: /oauth/google/callback, pathType: Exact, backend: { service: { name: gateway, port: { name: public } } } }

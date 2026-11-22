@@ -1,0 +1,127 @@
+# Trust authority (services/trust-go): agent certificates, revocation and audit.
+# Holds the online intermediate CA key and a JWS key; no approval, receipt or bank keys, and the
+# NetworkPolicy gives it no path to the bank agent or the bank (AGENTS.md invariant 5).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trust-authority
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: trust-authority-migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: trust-authority-migrate }
+    spec:
+      serviceAccountName: trust-authority
+      restartPolicy: OnFailure
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/epachayan/mandate-trust:latest
+          args: [migrate]
+          envFrom: [{ secretRef: { name: trust-authority-db } }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trust-authority
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector:
+    matchLabels: { app.kubernetes.io/name: trust-authority }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: trust-authority }
+    spec:
+      serviceAccountName: trust-authority
+      terminationGracePeriodSeconds: 30
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }
+      containers:
+        - name: trust-authority
+          image: ghcr.io/epachayan/mandate-trust:latest
+          args: [serve]
+          ports:
+            - { name: health, containerPort: 8080 }
+            - { name: internal, containerPort: 8443 }
+          env:
+            - { name: SVID_MODE, value: workload-api }
+            - { name: SPIFFE_ENDPOINT_SOCKET, value: "unix:///spiffe-workload-api/spire-agent.sock" }
+            - { name: ALLOWED_CALLERS, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator" }
+            - { name: ISSUER_IDS, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator" }
+            - { name: OPERATOR_IDS, value: "spiffe://mandate.internal/ns/mandate/sa/trust-operator" }
+            - { name: WORKLOAD_SCOPES, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator=approvals:request mail:read notify:send payees:read payments:initiate" }
+            - { name: INTERMEDIATE_CERT_FILE, value: /secrets/intermediate/cert.pem }
+            - { name: INTERMEDIATE_KEY_FILE, value: /secrets/intermediate/key.pem }
+            - { name: TRUST_BUNDLE_FILE, value: /secrets/bundle/bundle.pem }
+            - { name: SIGNING_KEY_FILE, value: /secrets/signing/key.pem }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
+            - { name: OTEL_EXPORTER_OTLP_INSECURE, value: "true" }
+          envFrom:
+            - configMapRef: { name: trust-authority-config }
+            - secretRef: { name: trust-authority-db }
+          readinessProbe: { httpGet: { path: /readyz, port: health }, periodSeconds: 5, failureThreshold: 3 }
+          livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10, failureThreshold: 6 }
+          startupProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 2, failureThreshold: 30 }
+          resources:
+            requests: { cpu: 100m, memory: 96Mi }
+            limits: { memory: 192Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: spire-agent-socket
+          csi: { driver: csi.spiffe.io, readOnly: true }
+        - name: secrets
+          projected:
+            sources:  # External Secrets Operator / KMS; the root key never reaches the cluster
+              - secret: { name: trust-intermediate, items: [{ key: cert.pem, path: intermediate/cert.pem }, { key: key.pem, path: intermediate/key.pem }] }
+              - secret: { name: delegation-trust-bundle, items: [{ key: bundle.pem, path: bundle/bundle.pem }] }
+              - secret: { name: trust-signing-key, items: [{ key: key.pem, path: signing/key.pem }] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trust-authority
+spec:
+  selector: { app.kubernetes.io/name: trust-authority }
+  ports:
+    - { name: health, port: 8080, targetPort: health }
+    - { name: internal, port: 8443, targetPort: internal }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: trust-authority
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: trust-authority }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 300 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: trust-authority
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: trust-authority }

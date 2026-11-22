@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mandate.internal/events/trust.revoked.v1.schema.json",
+  "title": "io.mandate.trust.revoked.v1 data",
+  "type": "object",
+  "required": ["revocation_id", "by", "value", "serials", "list_number", "revoked_at"],
+  "properties": {
+    "revocation_id": { "type": "string", "pattern": "^rev_[A-Za-z0-9_-]{22}$" },
+    "by": { "enum": ["serial", "run_id", "sub", "workload"] },
+    "value": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "serials": {
+      "type": "array",
+      "maxItems": 10000,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[1-9a-f][0-9a-f]{0,31}$" }
+    },
+    "list_number": { "type": "integer", "minimum": 1 },
+    "revoked_at": { "type": "string", "format": "date-time" },
+    "block_until": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    { "if": { "properties": { "by": { "enum": ["serial", "run_id"] } } }, "then": { "not": { "required": ["block_until"] } } }
+  ],
+  "additionalProperties": false
+}

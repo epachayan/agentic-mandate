@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mandate.internal/events/payment.status_changed.v1.schema.json",
+  "title": "io.mandate.payment.status_changed.v1 data",
+  "type": "object",
+  "required": ["payment_id", "client_reference", "subject", "intent_hash", "status", "occurred_at"],
+  "properties": {
+    "payment_id": { "type": "string", "pattern": "^pay_[A-Za-z0-9_-]{22}$" },
+    "client_reference": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "subject": { "type": "string", "minLength": 1 },
+    "intent_hash": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "status": { "enum": ["accepted", "submitted", "settled", "failed", "rejected"] },
+    "previous_status": { "enum": ["accepted", "submitted"] },
+    "reason": { "type": "string", "maxLength": 64 },
+    "receipt": { "type": "string", "description": "Payment receipt JWS; present iff status is terminal" },
+    "occurred_at": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    { "if": { "properties": { "status": { "enum": ["settled", "failed", "rejected"] } } }, "then": { "required": ["receipt"] } }
+  ],
+  "additionalProperties": false
+}

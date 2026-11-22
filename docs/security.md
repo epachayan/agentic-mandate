@@ -1,0 +1,84 @@
+# Threat model
+
+Scope: the three services, their stores and the paths between them. Method: for each asset, who
+could attack it and which control stops them. "Tested" names the test that would fail if the
+control were removed.
+
+## Assets
+
+1. The user's money (via the VRP mandate).
+2. The user's mailbox (Gmail read access).
+3. The user's identity link (WhatsApp number ↔ realm account).
+4. Signing keys: approval (gateway), receipt and Open Banking seal (bank-agent).
+5. Agent authority: the trust authority's intermediate CA key and JWS key, and every agent
+   certificate it issues (contracts/delegation.md).
+
+## Threats and controls
+
+| # | Threat | Control | Tested |
+|---|---|---|---|
+| T1 | Forged WhatsApp webhook triggers actions | HMAC-SHA256 over the raw body, constant-time compare; 401 otherwise | `TestUnsignedWebhookRejected`, e2e step 1 |
+| T2 | Someone else presses a forwarded Approve button | approval bound to the `wa_id` from the user's verified `phone_number` claim at creation; reply from any other number is ignored and counted | `TestReplyFromAnotherNumberIsIgnored`, e2e step 6 |
+| T3 | Prompt injection in an email ("pay X to account Y") | the LLM only extracts fields; control flow is a fixed graph; payees come only from the bank registry; the amount must be printed in the email; policy and a human approval sit between extraction and payment | `test_hallucinated_or_injected_amount_is_discarded`, e2e step 5 |
+| T4 | Model hallucinates an amount | `amount_appears_in` check against the email text | same |
+| T5 | Compromised orchestrator pays an attacker | bank agent pays only registered payees (hard deny, not approvable); above-threshold payments need a gateway-signed approval bound to the intent hash; limits enforced by the bank agent and by the bank | `Hard_denials_cannot_be_approved_away`, `Approval_for_another_intent_does_not_unlock` |
+| T6 | Replay of an approval for a second payment | assertion `jti` is a unique column on payments | `One_approval_pays_once`, `Postgres_end_to_end...` |
+| T7 | Token confusion (a receipt or other JWS presented as an approval) | distinct `typ` per artefact, validated; separate keys | `Assertion_of_wrong_type_is_rejected` |
+| T8 | Over-privileged tokens | every call uses a token exchanged down to one audience and one scope; resource servers check `aud`, `scope`, `azp` | `test_approval_path_end_to_end` (scope set), auth tests |
+| T9 | `alg=none` / HS256 key confusion | algorithm allow-lists in all three validators | `TestRejectsAlgNoneAndHS256` |
+| T10 | Account-link hijack (forwarded link) | HMAC ticket bound to the invited `wa_id`, 10 min TTL; ID token's verified `phone_number` must equal it; PKCE + state + nonce; session single-use | `test_unlinked_number_gets_bound_link_ticket`, e2e step 2 |
+| T11 | Stolen refresh tokens from a DB dump | AES-256-GCM with the subject as AAD, keys from KMS-backed secrets, rotation by key id; Google tokens never leave the gateway | `TestKeyringRoundTripAndOwnerBinding`, `test_vault_binds_owner_and_rotates` |
+| T12 | Lateral movement inside the cluster | SPIFFE mTLS with per-listener allow-lists, NetworkPolicy default deny, restricted pod security | `TestMTLSAuthorizesOnlyAllowedSPIFFEIDs` |
+| T13 | Policy engine down → payments allowed | fail closed: any OPA error is a hard deny | `Fails_closed_when_opa_is_down` |
+| T14 | Notifications redirected to an attacker | recipients come from verified token claims; request bodies reject unknown fields | `TestNotificationsGoToTokenAddressesOnce` |
+| T15 | Link invite used for phishing | invites only to URLs under the configured link base | `TestLinkInviteOnlyToConfiguredBase` |
+| T16 | Gmail search used to exfiltrate | read-only scope, query character allow-list, 20 results max, body capped at 64 KiB, only to the token's own subject | `TestConnectSearchAndRead` |
+| T17 | Stolen or runaway run credential keeps acting | per-run and per-payment certificates with short TTLs (30 min / 10 min); revocation by serial or run_id, subtree included; the bank and the gateway check the signed list (refresh 10 s, events at once) | `TestRevocationAuthorityAndKillSwitch`, `Revocation_list_and_events`, vector `r9_revoked_parent`, e2e step "run revoked", `TestRevokedRunCannotReadMail`, e2e step "revoked run at the gateway" |
+| T18 | Compromised orchestrator widens its own authority (more scopes, higher ceiling, other payee) | scopes from a fixed table in code (D15); the trust authority enforces allow-lists, caps and narrowing (`scope_widening`, `ceiling_exceeds_parent`, ...); the bank re-verifies narrowing (R8) and policy hard-denies payee, currency and amount mismatches | `TestEveryRefusal`, `TestRequestCannotRaiseConfiguredCaps`, `test_no_model_output_can_add_a_scope`, `test_payee_mismatch_delegation`, e2e steps "ceiling_exceeds_parent" and "payee_mismatch_delegation" |
+| T19 | Delegation replayed by another workload or for another user | the `workload` claim must equal the mTLS peer and `sub` the token subject (R10); certificates carry the SVID key they were issued to; an expired delegation reaches an idempotent payment replay only after every other rule (signature, lineage, revocation, binding) passed (CXR-03) | vectors `r10_wrong_peer`, `r10_wrong_sub`, `Enforce_over_http_rejects_before_the_store`, `TestIssueRunAndPaymentEndToEnd`, `Expired_replay_still_needs_every_other_rule` |
+| T20 | Revocation list stale or withheld, so a revoked delegation keeps working | verifiers fail closed when the newest signed list is older than 30 s; lists are signed, numbered and never replaced by an older one; a 304 never extends freshness; a list stamped more than 30 s in the future or with another iss is refused, a list with the same number can only add serials, events never lower a watermark and are read from JetStream so a disconnect loses none (CXR-04, CXR-05, CXR-14, CXR-20); malformed list or key data never stops the refresh worker (CXR-10) | vector `r9_stale_list`, `Revocation_list_and_events` (no list, forged list, older number), vectors `cx1_list_from_future`, `cx1_list_future_past_leeway`, `RevocationCacheTests`, `RevocationEventsTests` |
+| T21 | Trust authority compromise | it can mint delegations within its own caps and its allow-list, but cannot pay or approve: it holds no approval, receipt or Open Banking key and has no network path to the bank; payments still need a registered payee, policy and (above threshold) a gateway-signed approval; every issue is in a hash-chained audit log | NetworkPolicy `trust-authority` (no egress to the bank), `Hard_denials_cannot_be_approved_away`, `TestStoreContract` (tamper) |
+| T22 | Audit log tampering to hide an issued delegation | append-only table with prev_hash/entry_hash chain under a transaction lock; signed checkpoints of the head, each also a signed tree head over an RFC 6962 Merkle tree of the same entries (ADR D26); a monitor holding an older signed tree head detects any rewrite with `GET /v1/audit/consistency` and `mandate_verify.py consistency` | `TestStoreContract` (tampering one row breaks verification), `TestConcurrentAuditAppendsStayChained`, `TestCheckpointSignsHead`, `TestConsistencyFailsWhenHistoryIsRewritten`, `TestSignedTreeHeadsAreConsistent`, `TestAuditMerkleContract` (memory and Postgres), `test_rewritten_log_is_inconsistent` |
+| T23 | Leaky kill switch: a revoked user or workload simply gets fresh certificates | revoking by sub or workload always records a block that issuance consults (`principal_blocked`, 24 h unless `block_until`); issuance re-checks the block and the parent's revocation inside the store under the lock revocation takes, and revocation resolves its targets under that lock, so a request racing the kill switch is refused or revoked (CXR-01); Keycloak user disable is the durable stop | `TestKillSwitchBlocksFutureIssuanceByDefault`, `TestRevocationAuthorityAndKillSwitch`, `TestKillSwitchIsAtomicWithIssuance`, `TestKillSwitchUnderConcurrency` (memory and Postgres), `TestKillSwitchCommittedAfterGateRefusesIssue`, `TestCertificateIssuedDuringRevocationIsRevoked`, e2e step "principal_blocked" |
+| T24 | Compromised orchestrator reads mail, sends approval prompts or messages for a user outside a live run | the gateway verifies the run certificate on every run route for that route's scope (`mail:read`, `approvals:request`, `notify:send`), bound to the mTLS peer and the token `sub`, with the bank's revocation cache rules; enforce rejects before the handler (`delegation_missing`, `_invalid`, `_revoked`); a notify-only run cannot read mail; a reply with no accepted delegation is dropped and logged (PLAN risk 9) | `TestEveryMailVectorThroughTheGateway`, `TestEachRunRouteChecksItsScopeAndBindings`, `TestEachRouteAsksForItsOwnScope`, `test_gateway_enforce.py`, e2e steps "gateway: the run certificate reads mail" and "revoked run at the gateway" |
+| T25 | Repudiation: the user says they never approved, or evidence is assembled from mismatched parts | the receipt signs `approval_jti`, `delegation_serial` and `accepted_at`; the evidence bundle ties the gateway-signed approval, the delegation chain and the receipt by intent hash, user and ids, and the audit segment chains to an entry proven included in a signed tree head (version 2); the segment must run past `accepted_at` + 60 s or to the head, so a revocation cannot be cut off it (`audit_segment_short`); `tools/mandate-verify` reports each mismatch by name | `test_mandate_verify.py` and `test_merkle_v2.py` (one broken bundle per failure type), `Receipt_signs_acceptance_time_and_delegation_serial`, `TestAuditProofSignsTheSegment`, `TestAuditProofUntilEndsAtAcceptance`, e2e step "evidence bundle v2 ... verifies offline", demo step (d) |
+| T26 | Evidence export used to read another user's payments, or by a compromised orchestrator | the export is operator only (ADR D27): the bank requires an operator mTLS peer, a token from the operator client and `evidence:read`, which Keycloak gives the operator client only; the operator's client is not an allowed agent on any payment route; each export is logged with operator, peer and subject | `Only_an_operator_peer_and_client_with_evidence_read_may_export`, `Over_http_the_agent_is_refused_and_the_operator_cannot_act_as_an_agent`, e2e step "the orchestrator cannot export evidence" |
+
+## Residual risks and assumptions
+
+* **The Agent Trust Layer adds containment and attribution; it does not replace D3 to D6.**
+  Separation of duties, per-call token exchange, policy beside the money and gateway-signed
+  approvals remain the controls that stop a single compromised service from paying an attacker.
+  Delegation narrows what a run may do and makes it revocable and attributable.
+* **No per-run proof of possession (D19).** Every run of the orchestrator shares the orchestrator's
+  SVID, so anything holding that SVID can present any unexpired orchestrator delegation it has
+  copied. TTLs, revocation and the per-payment binding bound the damage.
+* **The model picks the scope row (D15).** Classification is model output; it can select the
+  pay-bill row but never add a scope, and that row grants nothing the graph did not already do.
+* **Revocation latency.** Up to the 30 s staleness bound on the list path (about 1 s on the event
+  path). Within that window a revoked delegation may still be accepted.
+* **Root key handling.** The root is offline; compromise of the online intermediate needs a new
+  intermediate, a new trust bundle on every verifier, and revocation of the old intermediate's
+  serial (docs/operations.md).
+* **Three verifier implementations.** Python, Go and C# each implement the rules; the gateway and
+  the trust authority share the one Go implementation in `libs/go/delegation` (D28). They are held
+  to 152 shared golden vectors, a per-rule mutation test in every language, a three-way
+  differential test over 844 cases and Go fuzzing, but an input none of these reaches can still
+  behave differently.
+* **Gateway enforcement depends on its mode.** In `enforce` the gateway refuses a run route without
+  an accepted delegation; in `observe` it only logs, and is then protected by D3 to D6 alone.
+  Production refuses an unset or `off` mode (CXR-21).
+
+* **Python SPIFFE peer check is post-handshake.** Python's `ssl` module has no verification
+  callback, so the orchestrator checks the peer's SPIFFE ID after the TLS handshake and discards
+  the response if it is wrong. The request has already reached a peer holding a valid SVID from
+  the same trust domain. Deployments that want the check inside the handshake should run the
+  orchestrator behind an Envoy/Istio sidecar.
+* **Gateway JWKS is on the internal listener**, so the bank agent's SVID is allowed there. It
+  cannot use the `/v1` API without a user token for audience `gateway`, which it cannot obtain.
+* **The approval prompt is the last line of defence for amounts.** The user sees the amount and
+  payee display name from the bank registry; social engineering of the user is out of scope.
+* **Payee registration is outside the agent.** It is synced from the bank or done by an
+  operator (`import-registry`); the agent has no API to add a payee, by design.
+* **LLM provider.** Email text is sent to the LLM API. Choose a provider and region whose data
+  terms fit your users (zero retention, in-region processing where required).

@@ -1,0 +1,143 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bank-agent
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bank-agent-migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bank-agent-migrate }
+    spec:
+      serviceAccountName: bank-agent
+      restartPolicy: OnFailure
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/epachayan/mandate-bank-agent:latest
+          args: [migrate]
+          envFrom: [{ secretRef: { name: bank-agent-db } }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bank-agent
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app.kubernetes.io/name: bank-agent }
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bank-agent }
+    spec:
+      serviceAccountName: bank-agent
+      terminationGracePeriodSeconds: 45
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, fsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } } }
+      initContainers:
+        - name: spiffe-helper
+          image: ghcr.io/spiffe/spiffe-helper:0.10.0
+          args: ["-config", "/etc/spiffe-helper/helper.conf"]
+          restartPolicy: Always
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+            - { name: svid, mountPath: /run/spiffe }
+            - { name: helper-config, mountPath: /etc/spiffe-helper, readOnly: true }
+        # OPA as a localhost sidecar: policy decisions never leave the pod; fail closed if it is down.
+        - name: opa
+          image: openpolicyagent/opa:1.10.1-static
+          restartPolicy: Always
+          args: ["run", "--server", "--addr=127.0.0.1:8181", "--diagnostic-addr=127.0.0.1:8282",
+                 "--set=decision_logs.console=true", "/policy/payments.rego", "/policy/mandate_config.json"]
+          readinessProbe: { httpGet: { path: "/health?bundles", port: 8282, host: 127.0.0.1 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: policy, mountPath: /policy, readOnly: true }]
+      containers:
+        - name: bank-agent
+          image: ghcr.io/epachayan/mandate-bank-agent:latest
+          ports:
+            - { name: health, containerPort: 8080 }
+            - { name: internal, containerPort: 8443 }
+          env:
+            - { name: Bank__SvidMode, value: files }
+            - { name: Bank__ReceiptSigningKeyFile, value: /secrets/receipt/key.pem }
+            - { name: Bank__VrpSigningKeyFile, value: /secrets/obseal/key.pem }
+            - { name: Bank__VrpTransportCertFile, value: /secrets/obwac/cert.pem }
+            - { name: Bank__VrpTransportKeyFile, value: /secrets/obwac/key.pem }
+            - { name: Bank__OpaUrl, value: "http://127.0.0.1:8181/" }
+            - { name: DELEGATION_TRUST_BUNDLE_FILE, value: /secrets/delegation/bundle.pem }
+            - { name: DELEGATION_REVOCATION_URL, value: "https://trust-authority.mandate.svc:8443/v1/revocations" }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
+          envFrom:
+            - configMapRef: { name: bank-agent-config }
+            - secretRef: { name: bank-agent-db }
+          readinessProbe: { httpGet: { path: /readyz, port: health }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: health }, periodSeconds: 10, failureThreshold: 6 }
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: svid, mountPath: /run/spiffe, readOnly: true }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: spire-agent-socket, csi: { driver: csi.spiffe.io, readOnly: true } }
+        - { name: svid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: helper-config, configMap: { name: spiffe-helper } }
+        - { name: policy, configMap: { name: payment-policy } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        - name: secrets
+          projected:
+            sources:
+              - secret: { name: bank-agent-receipt-key, items: [{ key: key.pem, path: receipt/key.pem }] }
+              - secret: { name: delegation-trust-bundle, items: [{ key: bundle.pem, path: delegation/bundle.pem }] }
+              - secret: { name: bank-agent-obseal, items: [{ key: key.pem, path: obseal/key.pem }] }
+              - secret: { name: bank-agent-obwac, items: [{ key: cert.pem, path: obwac/cert.pem }, { key: key.pem, path: obwac/key.pem }] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bank-agent
+spec:
+  selector: { app.kubernetes.io/name: bank-agent }
+  ports:
+    - { name: internal, port: 8443, targetPort: internal }
+    - { name: health, port: 8080, targetPort: health }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bank-agent
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: bank-agent }
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: bank-agent
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: bank-agent }

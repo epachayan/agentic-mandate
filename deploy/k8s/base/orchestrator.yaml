@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: orchestrator
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: orchestrator-migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: orchestrator-migrate }
+    spec:
+      serviceAccountName: orchestrator
+      restartPolicy: OnFailure
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/epachayan/mandate-orchestrator:latest
+          args: [migrate]
+          envFrom: [{ configMapRef: { name: orchestrator-config } }, { secretRef: { name: orchestrator-secrets } }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: orchestrator }
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: orchestrator }
+    spec:
+      serviceAccountName: orchestrator
+      terminationGracePeriodSeconds: 45   # in-flight graph steps finish; unacked events are redelivered
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        # Native sidecar (KEP-753): starts first, keeps SVID files fresh for the app.
+        - name: spiffe-helper
+          image: ghcr.io/spiffe/spiffe-helper:0.10.0
+          args: ["-config", "/etc/spiffe-helper/helper.conf"]
+          restartPolicy: Always
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+            - { name: svid, mountPath: /run/spiffe }
+            - { name: helper-config, mountPath: /etc/spiffe-helper, readOnly: true }
+      containers:
+        - name: orchestrator
+          image: ghcr.io/epachayan/mandate-orchestrator:latest
+          args: [serve]
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: MANDATE_SVID_MODE, value: files }
+            - { name: MANDATE_CLIENT_KEY_PEM_FILE, value: /secrets/client/key.pem }
+            - { name: MANDATE_VAULT_KEYS_FILE, value: /secrets/vault/keys }
+            - { name: MANDATE_LINK_TICKET_KEY_FILE, value: /secrets/link/ticket-key }
+            - { name: ANTHROPIC_API_KEY, valueFrom: { secretKeyRef: { name: orchestrator-llm, key: api-key } } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
+          envFrom:
+            - configMapRef: { name: orchestrator-config }
+            - secretRef: { name: orchestrator-secrets }
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10, failureThreshold: 6 }
+          resources:
+            requests: { cpu: 250m, memory: 384Mi }
+            limits: { memory: 768Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: svid, mountPath: /run/spiffe, readOnly: true }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: spire-agent-socket, csi: { driver: csi.spiffe.io, readOnly: true } }
+        - { name: svid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: helper-config, configMap: { name: spiffe-helper } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        - name: secrets
+          projected:
+            sources:
+              - secret: { name: orchestrator-client-key, items: [{ key: key.pem, path: client/key.pem }] }
+              - secret: { name: orchestrator-vault, items: [{ key: keys, path: vault/keys }] }
+              - secret: { name: orchestrator-link, items: [{ key: ticket-key, path: link/ticket-key }] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator
+spec:
+  selector: { app.kubernetes.io/name: orchestrator }
+  ports: [{ name: http, port: 8080, targetPort: http }]
+---
+# Scale on JetStream backlog, not CPU: the orchestrator mostly waits on I/O and the LLM.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: orchestrator
+spec:
+  scaleTargetRef: { name: orchestrator }
+  minReplicaCount: 2
+  maxReplicaCount: 40
+  cooldownPeriod: 300
+  triggers:
+    - type: nats-jetstream
+      metadata: { natsServerMonitoringEndpoint: "nats.nats.svc:8222", account: "$G", stream: MANDATE, consumer: orchestrator-inbound, lagThreshold: "20" }
+    - type: nats-jetstream
+      metadata: { natsServerMonitoringEndpoint: "nats.nats.svc:8222", account: "$G", stream: MANDATE, consumer: orchestrator-payments, lagThreshold: "50" }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orchestrator
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: orchestrator }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: orchestrator-link
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [agent.mandate.example], secretName: agent-tls }]
+  rules:
+    - host: agent.mandate.example
+      http:
+        paths:
+          - { path: /link/, pathType: Prefix, backend: { service: { name: orchestrator, port: { name: http } } } }

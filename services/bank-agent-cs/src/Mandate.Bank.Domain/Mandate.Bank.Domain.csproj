@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure domain: no package or framework dependencies beyond the BCL. -->
+  <ItemGroup><InternalsVisibleTo Include="Mandate.Bank.Tests" /></ItemGroup>
+</Project>
