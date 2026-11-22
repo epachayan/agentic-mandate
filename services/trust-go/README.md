@@ -35,10 +35,10 @@ trust serve
 
 | Variable | Meaning |
 |---|---|
-| `TRUST_ENV` | `production` (default), `staging`, `dev` |
+| `TRUST_ENV` | `production` (default), `staging`, `dev`; any other value is refused, and staging gets the production checks (ADR D33) |
 | `HEALTH_ADDR`, `INTERNAL_ADDR` | default `:8080`, `:8443` (e2e: 28301, 28302) |
-| `DATABASE_URL` / `_FILE` | Postgres; production refuses `sslmode=disable` |
-| `NATS_URL`, `NATS_CREDS_FILE`, `NATS_REPLICAS` | JetStream for `trust.revoked.v1` |
+| `DATABASE_URL` / `_FILE` | Postgres; production and staging require `sslmode=verify-full` or `verify-ca` (ADR D33) |
+| `NATS_URL`, `NATS_CREDS_FILE`, `NATS_REPLICAS` | JetStream for `trust.revoked.v1`; production and staging require `tls://` and a creds file |
 | `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` | token validation (audience `trust-authority`) |
 | `ALLOWED_AGENTS` | `azp` allow-list, default `mandate-agent,mandate-operator` |
 | `SVID_MODE` and `SVID_*_FILE`, `TRUST_DOMAIN` | as in the gateway; production refuses `insecure-dev` |

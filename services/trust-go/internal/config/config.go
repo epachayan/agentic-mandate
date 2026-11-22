@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/epachayan/agentic-mandate/libs/go/prodconfig"
 	"github.com/epachayan/agentic-mandate/trust/internal/policy"
 )
 
@@ -115,18 +116,33 @@ func (c *Config) check() error {
 	if c.SVIDMode != "insecure-dev" && len(c.AllowedCallers) == 0 {
 		errs = append(errs, errors.New("ALLOWED_CALLERS is required with mTLS"))
 	}
-	if c.Env == "production" {
-		if c.SVIDMode == "insecure-dev" {
-			errs = append(errs, errors.New("production refuses SVID_MODE=insecure-dev"))
-		}
-		if !strings.HasPrefix(c.Issuer, "https://") || !strings.HasPrefix(c.JWKSURL, "https://") {
-			errs = append(errs, errors.New("production requires https OIDC_ISSUER and OIDC_JWKS_URL"))
-		}
-		if strings.Contains(c.DatabaseURL, "sslmode=disable") {
-			errs = append(errs, errors.New("production refuses sslmode=disable"))
-		}
+	if err := prodconfig.Environment("TRUST_ENV", c.Env); err != nil {
+		errs = append(errs, err) // R1: no silent fallback (ADR D33)
+	} else if prodconfig.Strict(c.Env) {
+		errs = append(errs, c.productionErrors()...)
 	}
 	return errors.Join(errs...)
+}
+
+// productionErrors refuses dev-only settings and plaintext transport in production and staging
+// (AGENTS.md invariant 6, ADR D33).
+func (c *Config) productionErrors() []error {
+	var errs []error
+	if c.SVIDMode == "insecure-dev" {
+		errs = append(errs, fmt.Errorf("%s refuses SVID_MODE=insecure-dev", c.Env))
+	}
+	if !strings.HasPrefix(c.Issuer, "https://") || !strings.HasPrefix(c.JWKSURL, "https://") {
+		errs = append(errs, fmt.Errorf("%s requires https OIDC_ISSUER and OIDC_JWKS_URL", c.Env))
+	}
+	for _, err := range []error{
+		prodconfig.PostgresVerified("DATABASE_URL", c.DatabaseURL),
+		prodconfig.NATSSecured("NATS_URL", c.NATSURL, "NATS_CREDS_FILE", c.NATSCreds),
+	} {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%w (refused in %s)", err, c.Env))
+		}
+	}
+	return errs
 }
 
 // workloadScopes parses "spiffe://a=s1 s2;spiffe://b=s3".
