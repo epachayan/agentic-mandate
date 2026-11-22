@@ -54,7 +54,8 @@ public sealed class StoreContractTests
         Assert.Equal(SubmitStatus.Accepted, first.Status, "accepted");
         var stored = await store.GetAsync(Fixtures.Subject, first.Payment!.Id, CancellationToken.None);
         Assert.True(stored!.Creditor is not null && stored.InitiationJson is not null, "instruction snapshot round-trip");
-        Assert.Equal("GB82WEST12345698765432", stored.Creditor!.Identification, "stored creditor");
+        var seeded = Fixtures.SeededStore().Payees[(Fixtures.Subject, intent.PayeeId)];
+        Assert.Equal(seeded.Identification, stored.Creditor!.Identification, "stored creditor is the payee accepted");
         var replay = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", intent, approval, CancellationToken.None);
         Assert.True(replay.Status == SubmitStatus.Replayed && replay.Payment!.Id == first.Payment!.Id, "replay returns same payment");
         var conflict = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", Fixtures.Intent("9.99"), approval, CancellationToken.None);
