@@ -702,8 +702,12 @@ The bank agent builds this document for every evaluate and submit call
 }
 ```
 
+Every field above must be present with this type, except `mandate.valid_to`, which is omitted for
+an open-ended mandate. A missing or mistyped field is the hard denial `malformed_input`: a Rego
+comparison against an absent field is undefined, so without this check a deny rule would not fire.
+
 Output `{allow, require_approval, reasons[]}`. Hard denials (approval cannot help):
-`agent_not_allowed`, `missing_scope`, `currency_not_allowed`, `invalid_amount`,
+`malformed_input`, `agent_not_allowed`, `missing_scope`, `currency_not_allowed`, `invalid_amount`,
 `payee_not_registered`, `payee_inactive`, `mandate_inactive`, `mandate_currency_mismatch`,
 `mandate_expired`, `exceeds_individual_limit`, `exceeds_period_limit`. Approval needed:
 `above_auto_approve_limit` (> ₹2,000 by default), `first_payment_to_payee`, `high_period_usage`

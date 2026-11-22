@@ -27,6 +27,67 @@ overrides := data.mandate_config if data.mandate_config
 
 required_scope := "payments:initiate"
 
+# ---- input shape (fail closed) ------------------------------------------------------------
+# A comparison against a missing field is undefined in Rego, so a deny written as
+# `input.x != "y"` silently does not fire when x is absent. Every field a rule below reads must
+# therefore be present with the right type, or the request is denied as malformed_input.
+# mandate.valid_to is optional: the bank omits it for an open-ended mandate.
+
+deny contains "malformed_input" if not well_formed
+
+well_formed if {
+	is_rfc3339(input.now)
+	is_string(input.actor.client_id)
+	is_array(input.scopes)
+	is_number(input.intent.amount_minor)
+	is_string(input.intent.currency)
+	is_string(input.intent.payee_id)
+	is_boolean(input.payee.registered)
+	is_string(input.payee.status)
+	is_number(input.payee.prior_payments)
+	is_string(input.mandate.status)
+	is_string(input.mandate.currency)
+	is_number(input.mandate.max_individual_minor)
+	is_number(input.mandate.period_limit_minor)
+	is_number(input.mandate.period_spent_minor)
+	valid_to_well_formed
+	is_boolean(input.approval.present)
+	is_boolean(input.approval.valid)
+	delegation_well_formed
+}
+
+# A builtin error makes the expression undefined, so an unparseable time is not well formed.
+is_rfc3339(x) if {
+	is_string(x)
+	time.parse_rfc3339_ns(x)
+}
+
+valid_to_well_formed if {
+	is_object(input.mandate)
+	not "valid_to" in object.keys(input.mandate)
+}
+
+valid_to_well_formed if is_rfc3339(input.mandate.valid_to)
+
+# Only a delegation that the rules below will read needs its claims.
+delegation_well_formed if not delegation_valid
+
+delegation_well_formed if {
+	delegation_valid
+	is_array(input.delegation.scopes)
+	is_string(input.delegation.kind)
+	input.delegation.kind != "payment"
+}
+
+delegation_well_formed if {
+	delegation_valid
+	is_array(input.delegation.scopes)
+	input.delegation.kind == "payment"
+	is_string(input.delegation.payee_id)
+	is_string(input.delegation.currency)
+	is_number(input.delegation.max_amount_minor)
+}
+
 # ---- hard denials -------------------------------------------------------------------------
 
 deny contains "agent_not_allowed" if not input.actor.client_id in config.allowed_agents
