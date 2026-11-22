@@ -7,15 +7,16 @@ import sys
 
 
 def main() -> None:
-    from .config import load
+    from .config import load, load_migration_database_url
 
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
-    settings = load()
     if cmd == "migrate":
         from .db import Database
 
+        database_url = load_migration_database_url()
+
         async def run() -> None:
-            db = await Database.open(settings.database_url, 2)
+            db = await Database.open(database_url, 2)
             await db.migrate()
             await db.checkpointer()
             await db.close()
@@ -24,6 +25,7 @@ def main() -> None:
         return
     if cmd != "serve":
         sys.exit(f"unknown command {cmd}")
+    settings = load()
     import uvicorn
 
     from .app import create_app

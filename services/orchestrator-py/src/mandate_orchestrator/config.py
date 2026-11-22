@@ -6,16 +6,48 @@ import base64
 import os
 from functools import cached_property
 from typing import Literal
+from urllib.parse import urlsplit
 
+from psycopg.conninfo import conninfo_to_dict
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def _read_file_overrides() -> None:
+    """MANDATE_NAME_FILE wins over MANDATE_NAME, as the module docstring and the Go services say."""
     for key, value in list(os.environ.items()):
         if key.endswith("_FILE") and key.startswith("MANDATE_"):
             with open(value, encoding="utf-8") as f:
-                os.environ.setdefault(key[: -len("_FILE")], f.read().rstrip("\r\n"))
+                os.environ[key[: -len("_FILE")]] = f.read().rstrip("\r\n")
+
+
+def _https(name: str, url: str) -> None:
+    parts = urlsplit(url.strip())
+    if parts.scheme != "https" or not parts.netloc:
+        raise ValueError(f"{name} must be an https:// URL, not {url!r}")
+
+
+def _postgres_verified(name: str, dsn: str) -> None:
+    """sslmode must be verify-full or verify-ca; libpq parses the URL or key=value string (ADR D33 R2)."""
+    try:
+        mode = conninfo_to_dict(dsn).get("sslmode")
+    except Exception as e:  # psycopg.ProgrammingError for a malformed string
+        raise ValueError(f"{name}: not a valid connection string") from e
+    if mode not in ("verify-full", "verify-ca"):
+        raise ValueError(f"{name} must set sslmode=verify-full (or verify-ca), not {mode or 'unset'}")
+
+
+def _nats_secured(url_name: str, urls: str, creds_name: str, creds: str | None) -> None:
+    """Every server must be tls:// and a credentials file is required (ADR D33 R3)."""
+    servers = [u.strip() for u in urls.split(",") if u.strip()]
+    if not servers:
+        raise ValueError(f"{url_name} is required")
+    for u in servers:
+        parts = urlsplit(u)
+        if parts.scheme != "tls" or not parts.netloc:
+            raise ValueError(f"{url_name} must use tls:// for every server, not {u!r}")
+    if not (creds or "").strip():
+        raise ValueError(f"{creds_name} is required with {url_name}")
 
 
 class Settings(BaseSettings):
@@ -93,6 +125,8 @@ class Settings(BaseSettings):
                 raise ValueError("production requires private_key_jwt client authentication")
             if not self.public_base_url.startswith("https://"):
                 raise ValueError("MANDATE_PUBLIC_BASE_URL must be https in production")
+        if self.env in ("production", "staging"):
+            self._check_transport()
         if self.client_auth == "private_key_jwt" and not self.client_key_pem:
             raise ValueError("MANDATE_CLIENT_KEY_PEM is required for private_key_jwt")
         if self.client_auth == "client_secret_basic" and not self.client_secret:
@@ -100,6 +134,21 @@ class Settings(BaseSettings):
         if len(base64.b64decode(self.link_ticket_key)) < 32:
             raise ValueError("MANDATE_LINK_TICKET_KEY must decode to at least 32 bytes")
         return self
+
+    def _check_transport(self) -> None:
+        """Production and staging refuse plaintext transport (AGENTS.md invariant 6, ADR D33)."""
+        for name, url in (
+            ("MANDATE_OIDC_ISSUER", self.oidc_issuer),
+            ("MANDATE_OIDC_TOKEN_ENDPOINT", self.oidc_token_endpoint),
+            ("MANDATE_OIDC_AUTHORIZE_ENDPOINT", self.oidc_authorize_endpoint),
+            ("MANDATE_OIDC_JWKS_URL", self.oidc_jwks_url),
+            ("MANDATE_LINK_REDIRECT_URI", self.link_redirect_uri),
+            ("MANDATE_GATEWAY_URL", self.gateway_url),
+            ("MANDATE_BANK_URL", self.bank_url),
+        ):
+            _https(name, url)
+        _postgres_verified("MANDATE_DATABASE_URL", self.database_url)
+        _nats_secured("MANDATE_NATS_URL", self.nats_url, "MANDATE_NATS_CREDS_FILE", self.nats_creds_file)
 
     @property
     def effective_delegation_mode(self) -> str:
@@ -113,6 +162,22 @@ class Settings(BaseSettings):
             kid, _, b64 = entry.partition(":")
             out[kid] = base64.b64decode(b64)
         return out
+
+
+def load_migration_database_url() -> str:
+    """The migrate command needs only the database URL: the migration Job mounts no other secret, as the
+    Go and C# migrate commands read only their connection string (ADR D33). Outside dev and test it must
+    still verify the server."""
+    _read_file_overrides()
+    env = os.environ.get("MANDATE_ENV", "production")
+    if env not in ("production", "staging", "dev", "test"):
+        raise ValueError(f"MANDATE_ENV must be production, staging, dev or test, not {env!r}")
+    url = os.environ.get("MANDATE_DATABASE_URL", "")
+    if not url:
+        raise ValueError("MANDATE_DATABASE_URL is required")
+    if env in ("production", "staging"):
+        _postgres_verified("MANDATE_DATABASE_URL", url)
+    return url
 
 
 def load() -> Settings:
