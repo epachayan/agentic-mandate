@@ -285,9 +285,12 @@ public sealed class RegoMirrorPolicy : IPolicyEngine
 
 public sealed class FakeApprovals : IApprovalVerifier
 {
+    /// <summary>What the fake prompt showed: the seeded BESCOM payee (ADR D30).</summary>
+    public static readonly ApprovalDisplay BescomDisplay = new("BESCOM", "XXXXXXXX1234");
+
     public Task<ApprovalCheck> VerifyAsync(string assertion, string subject, string intentHash, CancellationToken ct) =>
         Task.FromResult(assertion.StartsWith("valid:", StringComparison.Ordinal) && assertion == $"valid:{subject}:{intentHash}:{assertion.Split(':')[^1]}"
-            ? new ApprovalCheck(true, "apv_" + assertion.Split(':')[^1], null)
+            ? new ApprovalCheck(true, "apv_" + assertion.Split(':')[^1], null) { Display = BescomDisplay }
             : ApprovalCheck.Invalid("bad"));
 
     public static string Make(string subject, string hash, string jti) => $"valid:{subject}:{hash}:{jti}";

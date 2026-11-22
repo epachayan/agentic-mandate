@@ -1,0 +1,101 @@
+{
+  "description": "Approval prompt display sanitising (contracts/tokens.md section 2, ADR D30). Map code points below U+0020 and U+007F to a space, trim Go unicode.IsSpace at both ends, then keep the first max code points. The gateway signs the result; the bank recomputes it from its registry.",
+  "cases": [
+    {
+      "name": "plain",
+      "input": "BESCOM",
+      "max": 60,
+      "want": "BESCOM"
+    },
+    {
+      "name": "trailing_newline",
+      "input": "BESCOM\n",
+      "max": 60,
+      "want": "BESCOM"
+    },
+    {
+      "name": "control_chars_inside",
+      "input": "BES\tCOM\u0000Ltd\u007f",
+      "max": 60,
+      "want": "BES COM Ltd"
+    },
+    {
+      "name": "leading_trailing_spaces",
+      "input": "  Bangalore Electricity  ",
+      "max": 60,
+      "want": "Bangalore Electricity"
+    },
+    {
+      "name": "unicode_spaces_trimmed",
+      "input": "\u00a0\u2003BESCOM\u3000\u2028",
+      "max": 60,
+      "want": "BESCOM"
+    },
+    {
+      "name": "zero_width_space_kept",
+      "input": "\u200bBESCOM",
+      "max": 60,
+      "want": "\u200bBESCOM"
+    },
+    {
+      "name": "devanagari",
+      "input": "\u092c\u0947\u0938\u094d\u0915\u0949\u092e \u092c\u093f\u091c\u0932\u0940",
+      "max": 60,
+      "want": "\u092c\u0947\u0938\u094d\u0915\u0949\u092e \u092c\u093f\u091c\u0932\u0940"
+    },
+    {
+      "name": "emoji_counts_as_one",
+      "input": "\u26a1 Power \ud83d\udd0c",
+      "max": 60,
+      "want": "\u26a1 Power \ud83d\udd0c"
+    },
+    {
+      "name": "truncate_name_at_60",
+      "input": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABC",
+      "max": 60,
+      "want": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"
+    },
+    {
+      "name": "truncate_by_code_points",
+      "input": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "max": 60,
+      "want": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+    },
+    {
+      "name": "truncate_after_trim",
+      "input": "   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "max": 60,
+      "want": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "truncate_keeps_inner_space",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+      "max": 60,
+      "want": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
+    },
+    {
+      "name": "masked_account",
+      "input": "XXXXXXXX1234",
+      "max": 24,
+      "want": "XXXXXXXX1234"
+    },
+    {
+      "name": "masked_account_too_long",
+      "input": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+      "max": 24,
+      "want": "XXXXXXXXXXXXXXXXXXXXXXXX"
+    },
+    {
+      "name": "only_spaces",
+      "input": " \t\r\n ",
+      "max": 60,
+      "want": ""
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "max": 60,
+      "want": ""
+    }
+  ]
+}

@@ -22,6 +22,7 @@ control were removed.
 | T3 | Prompt injection in an email ("pay X to account Y") | the LLM only extracts fields; control flow is a fixed graph; payees come only from the bank registry; the amount must be printed in the email; policy and a human approval sit between extraction and payment | `test_hallucinated_or_injected_amount_is_discarded`, e2e step 5 |
 | T4 | Model hallucinates an amount | `amount_appears_in` check against the email text | same |
 | T5 | Compromised orchestrator pays an attacker | bank agent pays only registered payees (hard deny, not approvable); above-threshold payments need a gateway-signed approval bound to the intent hash; limits enforced by the bank agent and by the bank | `Hard_denials_cannot_be_approved_away`, `Approval_for_another_intent_does_not_unlock` |
+| T5a | Compromised orchestrator shows the user one payee and pays another registered payee (the prompt text comes from the orchestrator, the intent hash binds only the payee id) | the gateway signs the payee text it showed in the assertion's `display` claim; the bank, which holds the registry, accepts the approval only if that text equals its own payee's sanitised name and masked account (ADR D30) | `Approval_showing_another_payee_does_not_unlock`, `Approval_without_display_does_not_unlock`, `Jwt_verifier_requires_and_returns_the_display_claim`, `TestAssertionSignsTheShownDisplay`, shared `approval-display-vectors.json` |
 | T6 | Replay of an approval for a second payment | assertion `jti` is a unique column on payments | `One_approval_pays_once`, `Postgres_end_to_end...` |
 | T7 | Token confusion (a receipt or other JWS presented as an approval) | distinct `typ` per artefact, validated; separate keys | `Assertion_of_wrong_type_is_rejected` |
 | T8 | Over-privileged tokens | every call uses a token exchanged down to one audience and one scope; resource servers check `aud`, `scope`, `azp` | `test_approval_path_end_to_end` (scope set), auth tests |
@@ -78,7 +79,10 @@ control were removed.
 * **Gateway JWKS is on the internal listener**, so the bank agent's SVID is allowed there. It
   cannot use the `/v1` API without a user token for audience `gateway`, which it cannot obtain.
 * **The approval prompt is the last line of defence for amounts.** The user sees the amount and
-  payee display name from the bank registry; social engineering of the user is out of scope.
+  the payee's display name and masked account. The orchestrator supplies that text, but the
+  gateway signs it into the approval and the bank refuses an approval whose text is not its own
+  registry entry for the payee being paid (T5a, ADR D30). Social engineering of the user is out of
+  scope.
 * **Payee registration is outside the agent.** It is synced from the bank or done by an
   operator (`import-registry`); the agent has no API to add a payee, by design.
 * **LLM provider.** Email text is sent to the LLM API. Choose a provider and region whose data

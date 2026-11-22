@@ -228,7 +228,7 @@ func (s *Service) tell(ctx context.Context, to, text string) {
 	}
 }
 
-// Sign mints the approval assertion (contracts/tokens.md §2).
+// Sign mints the approval assertion (contracts/tokens.md section 2).
 func (s *Service) Sign(a model.Approval, at time.Time) (string, error) {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: s.Key.Private},
 		(&jose.SignerOptions{}).WithType(AssertionType).WithHeader("kid", s.Key.ID))
@@ -239,10 +239,16 @@ func (s *Service) Sign(a model.Approval, at time.Time) (string, error) {
 		"iss": s.Issuer, "aud": s.Audience, "sub": a.Subject, "jti": a.ID,
 		"iat": at.Unix(), "exp": at.Add(s.AssertionTTL).Unix(),
 		"intent_hash": a.IntentHash, "decision": "approved", "amr": []string{"whatsapp_reply"},
+		// What the prompt showed (already sanitised). The bank compares it with its registry
+		// payee, so an approval of a prompt naming someone else cannot pay (ADR D30).
+		"display": a.Display,
 	}
 	return jwt.Signed(signer).Claims(claims).Serialize()
 }
 
+// sanitizeDisplay is the prompt text rule the bank recomputes from its registry (ADR D30): code
+// points below U+0020 and U+007F become spaces, white space is trimmed, then the text is cut to 60
+// (name) or 24 (account) code points. Vectors: contracts/testdata/approval-display-vectors.json.
 func sanitizeDisplay(d model.Display) model.Display {
 	clean := func(s string, n int) string {
 		s = strings.Map(func(r rune) rune {

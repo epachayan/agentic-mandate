@@ -6,7 +6,7 @@ these files, so a change here breaks the build of every service that hasn't foll
 | File | What it pins down | Checked by |
 |---|---|---|
 | `canonical-intent.md` | The payment intent object and how `intent_hash` is computed | Go, Python and C# tests against `testdata/intent-vectors.json` |
-| `tokens.md` | Access-token claims, approval assertions, payment receipts | JWS interop tests in all three services |
+| `tokens.md` | Access-token claims, approval assertions, payment receipts | JWS interop tests in all three services; gateway and bank against `testdata/approval-display-vectors.json` |
 | `delegation.md` | Agent certificates, `Mandate-Delegation` header, verification rules R1 to R11, trust authority API, revocation list, audit log and Merkle tree | every verifier against `testdata/delegation-vectors.json`; the trust authority and `tools/mandate-verify` against `testdata/merkle-vectors.json` |
 | `evidence.md` | The dispute evidence bundle (versions 1 and 2) and its named failure types | `tools/mandate-verify` tests, the e2e journey |
 | `events/*.schema.json` | CloudEvents envelope + every event payload | Python contract test validates samples emitted by Go and C# tests |

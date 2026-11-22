@@ -293,3 +293,21 @@ dotnet format for C#. Rejected: a rewrite of the verifier per language into a sh
 form (the three independent implementations are the point of the differential test), and
 standards changes (C2SP checkpoints, RFC 8785 audit hashing) in the same branch, which go to a
 later branch so the refactor stays checkable as a pure refactor.
+
+*D30 (fix, owner 2026-11-22). The approval binds what the user was shown.* The approval prompt's
+payee name and masked account came from the orchestrator and were not covered by `intent_hash`,
+which binds only the payee id. A compromised orchestrator could therefore ask the user to approve
+"BESCOM" while the intent, and the signed approval, named another registered payee. Now the
+gateway signs the sanitised text it put in the prompt as the assertion's `display` claim
+(contracts/tokens.md section 2), and the bank agent, which holds the registry, accepts the
+approval only if that text equals the same sanitising of its own payee's display name and masked
+account; otherwise the approval is invalid (`display_missing`, `display_mismatch`) and the payment
+still needs one. The sanitising rule is pinned by shared vectors that the gateway and the bank both
+test (`contracts/testdata/approval-display-vectors.json`). The check sits beside the money and
+needs no new call from the gateway to the bank. Rejected: having the gateway fetch the payee from
+the bank (a new dependency and a new token audience for the gateway), and hashing the display into
+the intent (it would change the canonical intent and every intent vector for a value only the
+approval needs). Rollout: assertions without `display` are refused, so the gateway must be
+deployed first; an assertion lives 15 minutes, so the window is short and fails closed (the user
+is asked again). The evidence verifier does not check `display`, since an evidence bundle carries
+no registry entry; the bank has already enforced it before accepting the payment.

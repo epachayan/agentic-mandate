@@ -58,13 +58,26 @@ payload {
   "exp": 1762500900,               // iat + 15 min
   "intent_hash": "<canonical intent hash>",
   "decision": "approved",
-  "amr": ["whatsapp_reply"]
+  "amr": ["whatsapp_reply"],
+  "display": {                     // what the WhatsApp prompt showed (ADR D30)
+    "payee_name": "BESCOM",
+    "masked_account": "XXXXXXXX1234"
+  }
 }
 ```
 
+`display` holds the payee text exactly as the prompt showed it, after the gateway's sanitising:
+code points below U+0020 and U+007F become a space, white space (Go `unicode.IsSpace`) is trimmed
+at both ends, then the text is cut to 60 code points (`payee_name`) or 24 (`masked_account`).
+Vectors: `testdata/approval-display-vectors.json`.
+
 Bank-agent checks: signature against gateway JWKS; `typ`; `iss`; `aud`; `exp` (30 s leeway);
 `sub` equals the access token's `sub`; `intent_hash` equals the hash it computes from the request
-body; `decision == "approved"`; `jti` not seen before (unique constraint, stored with the payment).
+body; `decision == "approved"`; `jti` not seen before (unique constraint, stored with the payment);
+`display` present with two strings (else `display_missing`) and equal to the same sanitising of the
+registry payee's display name and masked account (else `display_mismatch`). The intent hash binds
+the payee id; `display` binds what the user was told about that payee, so an orchestrator that
+sends one payee's id with another payee's name gets an approval the bank refuses.
 
 ## 3. Payment receipt (issued by the bank agent)
 
