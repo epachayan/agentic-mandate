@@ -43,6 +43,25 @@ control were removed.
 | T24 | Compromised orchestrator reads mail, sends approval prompts or messages for a user outside a live run | the gateway verifies the run certificate on every run route for that route's scope (`mail:read`, `approvals:request`, `notify:send`), bound to the mTLS peer and the token `sub`, with the bank's revocation cache rules; enforce rejects before the handler (`delegation_missing`, `_invalid`, `_revoked`); a notify-only run cannot read mail; a reply with no accepted delegation is dropped and logged (PLAN risk 9) | `TestEveryMailVectorThroughTheGateway`, `TestEachRunRouteChecksItsScopeAndBindings`, `TestEachRouteAsksForItsOwnScope`, `test_gateway_enforce.py`, e2e steps "gateway: the run certificate reads mail" and "revoked run at the gateway" |
 | T25 | Repudiation: the user says they never approved, or evidence is assembled from mismatched parts | the receipt signs `approval_jti`, `delegation_serial` and `accepted_at`; the evidence bundle ties the gateway-signed approval, the delegation chain and the receipt by intent hash, user and ids, and the audit segment chains to an entry proven included in a signed tree head (version 2); the segment must run past `accepted_at` + 60 s or to the head, so a revocation cannot be cut off it (`audit_segment_short`); `tools/mandate-verify` reports each mismatch by name | `test_mandate_verify.py` and `test_merkle_v2.py` (one broken bundle per failure type), `Receipt_signs_acceptance_time_and_delegation_serial`, `TestAuditProofSignsTheSegment`, `TestAuditProofUntilEndsAtAcceptance`, e2e step "evidence bundle v2 ... verifies offline", demo step (d) |
 | T26 | Evidence export used to read another user's payments, or by a compromised orchestrator | the export is operator only (ADR D27): the bank requires an operator mTLS peer, a token from the operator client and `evidence:read`, which Keycloak gives the operator client only; the operator's client is not an allowed agent on any payment route; each export is logged with operator, peer and subject | `Only_an_operator_peer_and_client_with_evidence_read_may_export`, `Over_http_the_agent_is_refused_and_the_operator_cannot_act_as_an_agent`, e2e step "the orchestrator cannot export evidence" |
+| T27 | Insecure transport in production: plaintext Postgres or NATS, http identity endpoints, the bank API on its plain health port, or a misspelt environment silently falling back to dev rules | start-up refusals in every service (below, ADR D33); `/v1` on the bank is served only on the internal mTLS port, matched on the connection's local port | `TestProductionRefusesInsecureTransport`, `TestStrictEnvironmentsRefuseInsecureTransport`, `test_strict_environments_refuse_plaintext_transport`, `Production_and_staging_refuse_each_insecure_setting`, `V1_is_served_only_on_the_internal_port` |
+
+## Production start-up refusals
+
+AGENTS.md invariant 6, ADR D33. "Strict" means production and staging (the bank: every ASP.NET
+environment but Development and Test). Each refusal names the setting and stops start-up; dev and
+test keep the plaintext stack the e2e journey uses.
+
+| Rule | Gateway (`MANDATE_ENV`) | Trust authority (`TRUST_ENV`) | Orchestrator (`MANDATE_ENV`) | Bank agent (`ASPNETCORE_ENVIRONMENT`) |
+|---|---|---|---|---|
+| R1 environment is an allow-list | production, staging, dev; empty or unknown refused | production, staging, dev; empty means production | production, staging, dev, test (pydantic `Literal`) | Production, Staging, Development, Test |
+| R2 Postgres verifies the server | `DATABASE_URL` sslmode verify-full or verify-ca | `DATABASE_URL` the same | `MANDATE_DATABASE_URL` the same (parsed by libpq) | `ConnectionStrings:Bank` SSL Mode VerifyFull or VerifyCA; the `migrate` command too |
+| R3 NATS is TLS with credentials | every `NATS_URL` server tls://, `NATS_CREDS` set | `NATS_URL` tls://, `NATS_CREDS_FILE` set | `MANDATE_NATS_URL` tls://, `MANDATE_NATS_CREDS_FILE` set | `Bank:NatsUrl` tls://, `Bank:NatsCredsFile` set |
+| R4 https endpoints | OIDC issuer and JWKS, Google redirect, auth, token and Gmail URLs, WhatsApp Graph URL, link base | OIDC issuer and JWKS | OIDC issuer, token, authorize and JWKS endpoints, link redirect, gateway, bank and trust URLs, public base URL (production) | issuer, metadata address, gateway JWKS, VRP API base and token endpoint |
+| R5 no plaintext authenticated listener | internal listener is mTLS; `SVID_MODE=insecure-dev` and `SMTP_ALLOW_PLAINTEXT` refused | `SVID_MODE=insecure-dev` refused | `MANDATE_SVID_MODE=insecure-dev` refused (production) | `Bank:SvidMode` must be `files` and `Bank:InternalUrl` https; `/v1` only on the internal port; an unknown SvidMode is refused in every environment |
+| Settlement can run | | | | receipt signing key, the openbanking-vrp adapter and its client, signing key and issuer settings |
+
+Delegation settings have their own refusals (unset or `off` mode, http list or JWKS URLs; CXR-11,
+CXR-21) in all four services.
 
 ## Residual risks and assumptions
 

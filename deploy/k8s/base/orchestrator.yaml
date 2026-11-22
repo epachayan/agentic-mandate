@@ -64,6 +64,7 @@ spec:
             - { name: MANDATE_CLIENT_KEY_PEM_FILE, value: /secrets/client/key.pem }
             - { name: MANDATE_VAULT_KEYS_FILE, value: /secrets/vault/keys }
             - { name: MANDATE_LINK_TICKET_KEY_FILE, value: /secrets/link/ticket-key }
+            - { name: MANDATE_NATS_CREDS_FILE, value: /secrets/nats/orchestrator.creds }  # ADR D33
             - { name: ANTHROPIC_API_KEY, valueFrom: { secretKeyRef: { name: orchestrator-llm, key: api-key } } }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
           envFrom:
@@ -90,6 +91,7 @@ spec:
               - secret: { name: orchestrator-client-key, items: [{ key: key.pem, path: client/key.pem }] }
               - secret: { name: orchestrator-vault, items: [{ key: keys, path: vault/keys }] }
               - secret: { name: orchestrator-link, items: [{ key: ticket-key, path: link/ticket-key }] }
+              - secret: { name: orchestrator-nats, items: [{ key: creds, path: nats/orchestrator.creds }] }
 ---
 apiVersion: v1
 kind: Service
