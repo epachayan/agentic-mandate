@@ -212,3 +212,89 @@ test_mode_in_data_config_is_ignored if {
 	d := payments.decision with input as base with data.mandate_config as {"delegation_mode": "enforce"}
 	d.allow
 }
+
+# ---- malformed input fails closed ---------------------------------------------------------
+# A missing or mistyped field must never let a deny rule fall through (Rego treats a comparison
+# against an undefined value as undefined, not false).
+
+malformed(d) if {
+	not d.allow
+	not d.require_approval
+	"malformed_input" in d.reasons
+}
+
+required_paths := [
+	"/now", "/actor/client_id", "/scopes",
+	"/intent/amount_minor", "/intent/currency", "/intent/payee_id",
+	"/payee/registered", "/payee/status", "/payee/prior_payments",
+	"/mandate/status", "/mandate/currency", "/mandate/max_individual_minor",
+	"/mandate/period_limit_minor", "/mandate/period_spent_minor",
+	"/approval/present", "/approval/valid",
+]
+
+test_each_missing_field_is_malformed if {
+	every p in required_paths {
+		malformed(payments.decision) with input as json.remove(base, [p])
+	}
+}
+
+wrong_types := [
+	["/now", 1762500000], ["/now", "yesterday"], ["/actor/client_id", ["mandate-agent"]],
+	["/scopes", "payments:initiate"], ["/intent/amount_minor", "145000"],
+	["/intent/currency", 356], ["/intent/payee_id", null], ["/payee/registered", "true"],
+	["/payee/status", true], ["/payee/prior_payments", "4"], ["/mandate/status", null],
+	["/mandate/currency", {}], ["/mandate/max_individual_minor", "1000000"],
+	["/mandate/period_limit_minor", null], ["/mandate/period_spent_minor", "0"],
+	["/mandate/valid_to", "next year"], ["/mandate/valid_to", null], ["/mandate/valid_to", 1],
+	["/approval/present", 1], ["/approval/valid", "false"],
+]
+
+test_each_mistyped_field_is_malformed if {
+	every pair in wrong_types {
+		malformed(payments.decision) with input as json.patch(base, [{"op": "replace", "path": pair[0], "value": pair[1]}])
+	}
+}
+
+test_empty_mandate_is_denied if {
+	d := payments.decision with input as json.patch(base, [{"op": "replace", "path": "/mandate", "value": {}}])
+	malformed(d)
+}
+
+test_empty_input_is_malformed if {
+	malformed(payments.decision) with input as {}
+}
+
+test_open_ended_mandate_is_still_allowed if {
+	d := payments.decision with input as json.remove(base, ["/mandate/valid_to"])
+	d == {"allow": true, "require_approval": false, "reasons": []}
+}
+
+test_malformed_input_cannot_be_approved_away if {
+	d := payments.decision with input as json.patch(
+		with_patch({"approval": {"present": true, "valid": true}}),
+		[{"op": "remove", "path": "/mandate/period_limit_minor"}],
+	)
+	malformed(d)
+}
+
+test_payment_delegation_without_ceiling_is_malformed if {
+	d := payments.decision with input as with_patch({"delegation": json.remove(good_delegation, ["/max_amount_minor"])})
+	malformed(d)
+}
+
+test_payment_delegation_without_payee_is_malformed if {
+	d := payments.decision with input as with_patch({"delegation": json.remove(good_delegation, ["/payee_id"])})
+	malformed(d)
+}
+
+test_run_delegation_without_payment_claims_is_scope_denied_not_malformed if {
+	run := {"mode": "enforce", "present": true, "valid": true, "revoked": false, "kind": "run", "scopes": ["mail:read"]}
+	d := payments.decision with input as with_patch({"delegation": run})
+	hard_deny(d, "scope_exceeds_delegation")
+	not "malformed_input" in d.reasons
+}
+
+test_observe_mode_does_not_require_delegation_claims if {
+	d := payments.decision with input as with_patch({"delegation": {"mode": "observe", "present": true, "valid": true}})
+	d == {"allow": true, "require_approval": false, "reasons": []}
+}

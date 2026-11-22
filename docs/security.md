@@ -30,6 +30,7 @@ control were removed.
 | T11 | Stolen refresh tokens from a DB dump | AES-256-GCM with the subject as AAD, keys from KMS-backed secrets, rotation by key id; Google tokens never leave the gateway | `TestKeyringRoundTripAndOwnerBinding`, `test_vault_binds_owner_and_rotates` |
 | T12 | Lateral movement inside the cluster | SPIFFE mTLS with per-listener allow-lists, NetworkPolicy default deny, restricted pod security | `TestMTLSAuthorizesOnlyAllowedSPIFFEIDs` |
 | T13 | Policy engine down → payments allowed | fail closed: any OPA error is a hard deny | `Fails_closed_when_opa_is_down` |
+| T13a | Policy input missing a field, so a deny rule silently does not fire (a Rego comparison against an absent field is undefined) | every field the rules read must be present with the right type, else the hard denial `malformed_input`; `mandate.valid_to` is the only optional field | `test_each_missing_field_is_malformed`, `test_each_mistyped_field_is_malformed`, `test_empty_mandate_is_denied` (`policy/payments_test.rego`) |
 | T14 | Notifications redirected to an attacker | recipients come from verified token claims; request bodies reject unknown fields | `TestNotificationsGoToTokenAddressesOnce` |
 | T15 | Link invite used for phishing | invites only to URLs under the configured link base | `TestLinkInviteOnlyToConfiguredBase` |
 | T16 | Gmail search used to exfiltrate | read-only scope, query character allow-list, 20 results max, body capped at 64 KiB, only to the token's own subject | `TestConnectSearchAndRead` |
