@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/epachayan/agentic-mandate/libs/go/prodconfig"
 )
 
 // Config is the full gateway configuration.
@@ -208,8 +210,11 @@ func Load() (Config, error) {
 	}
 	c.KEKs, c.KEKActive = l.keks()
 	c.Delegation = l.delegation()
+	if err := prodconfig.Environment("MANDATE_ENV", c.Env); err != nil {
+		return c, errors.Join(append(l.errs, err)...) // R1: no silent fallback (ADR D33)
+	}
 	l.errs = append(l.errs, c.Delegation.validate(c.Env)...)
-	if c.Env == "production" {
+	if prodconfig.Strict(c.Env) {
 		l.errs = append(l.errs, c.productionErrors()...)
 	}
 	return c, errors.Join(l.errs...)
@@ -251,17 +256,33 @@ func (l *loader) delegation() Delegation {
 	return d
 }
 
-// productionErrors refuses settings that are only acceptable in dev (AGENTS.md invariant 6).
+// productionErrors refuses settings that are only acceptable in dev (AGENTS.md invariant 6, ADR
+// D33). It runs in production and staging.
 func (c Config) productionErrors() []error {
 	var errs []error
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%w (refused in %s)", err, c.Env))
+		}
+	}
 	if c.SVIDMode == "insecure-dev" {
-		errs = append(errs, errors.New("SVID_MODE=insecure-dev is refused in production"))
+		errs = append(errs, fmt.Errorf("SVID_MODE=insecure-dev is refused in %s", c.Env))
 	}
 	if c.SMTPAllowPlaintext {
-		errs = append(errs, errors.New("SMTP_ALLOW_PLAINTEXT is refused in production"))
+		errs = append(errs, fmt.Errorf("SMTP_ALLOW_PLAINTEXT is refused in %s", c.Env))
 	}
 	if !strings.HasPrefix(c.LinkBaseURL, "https://") {
-		errs = append(errs, errors.New("LINK_BASE_URL must be https in production"))
+		errs = append(errs, fmt.Errorf("LINK_BASE_URL must be https in %s", c.Env))
+	}
+	add(prodconfig.PostgresVerified("DATABASE_URL", c.DatabaseURL))
+	add(prodconfig.NATSSecured("NATS_URL", c.NATSURL, "NATS_CREDS", c.NATSCreds))
+	for _, u := range []struct{ name, value string }{
+		{"OIDC_ISSUER", c.Issuer}, {"OIDC_JWKS_URL", c.JWKSURL},
+		{"GOOGLE_REDIRECT_URL", c.GoogleRedirectURL}, {"GOOGLE_AUTH_URL", c.GoogleAuthURL},
+		{"GOOGLE_TOKEN_URL", c.GoogleTokenURL}, {"GMAIL_API_BASE", c.GmailAPIBase},
+		{"WHATSAPP_GRAPH_BASE_URL", c.WABaseURL},
+	} {
+		add(prodconfig.HTTPS(u.name, u.value))
 	}
 	return errs
 }
