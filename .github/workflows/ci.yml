@@ -28,6 +28,8 @@ jobs:
 
   security:
     runs-on: ubuntu-24.04
+    # gitleaks-action lists a pull request's commits through the API, which needs pull-requests: read.
+    permissions: { contents: read, pull-requests: read }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
