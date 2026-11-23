@@ -6,13 +6,14 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"github.com/epachayan/agentic-mandate/libs/go/prodconfig"
 	"github.com/epachayan/agentic-mandate/libs/go/telemetry"
 	"github.com/epachayan/agentic-mandate/trust/internal/store"
 )
@@ -49,10 +50,10 @@ func migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		dsn = string(b)
+		dsn = strings.TrimSpace(string(b))
 	}
-	if dsn == "" {
-		return errors.New("DATABASE_URL is required")
+	if err := migrationCheck(os.Getenv("TRUST_ENV"), dsn); err != nil {
+		return err
 	}
 	st, err := store.OpenPostgres(ctx, dsn, 2)
 	if err != nil {
@@ -60,4 +61,11 @@ func migrate(ctx context.Context) error {
 	}
 	defer st.Close()
 	return st.Migrate(ctx)
+}
+
+// migrationCheck applies the checks serve applies to the database URL (ADR D33 R1 and R2):
+// TRUST_ENV must be known (unset means production) and, outside dev, sslmode must be verify-full
+// or verify-ca.
+func migrationCheck(env, dsn string) error {
+	return prodconfig.Migration("TRUST_ENV", env, "DATABASE_URL", dsn)
 }

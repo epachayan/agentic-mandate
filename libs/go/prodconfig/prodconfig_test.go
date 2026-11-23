@@ -86,3 +86,40 @@ func TestHTTPS(t *testing.T) {
 		}
 	}
 }
+
+func TestMigration(t *testing.T) {
+	const verified = "postgres://u@db/x?sslmode=verify-full"
+	for _, env := range []string{"", "production", "staging"} {
+		if err := Migration("X_ENV", env, "DATABASE_URL", verified); err != nil {
+			t.Fatalf("%q verified: %v", env, err)
+		}
+		for _, dsn := range []string{
+			"postgres://u@db/x", "postgres://u@db/x?sslmode=disable", "postgres://u@db/x?sslmode=prefer",
+			"postgres://u@db/x?sslmode=require", "host=db sslmode=disable",
+		} {
+			err := Migration("X_ENV", env, "DATABASE_URL", dsn)
+			if err == nil || !strings.Contains(err.Error(), "DATABASE_URL must set sslmode=verify-full") {
+				t.Fatalf("%q %q: want sslmode refusal, got %v", env, dsn, err)
+			}
+		}
+	}
+	for _, dsn := range []string{"postgres://u@db/x?sslmode=disable", verified} {
+		if err := Migration("X_ENV", "dev", "DATABASE_URL", dsn); err != nil {
+			t.Fatalf("dev %q: %v", dsn, err)
+		}
+	}
+	if err := Migration("X_ENV", "prod", "DATABASE_URL", verified); err == nil || !strings.Contains(err.Error(), "X_ENV must be") {
+		t.Fatalf("unknown environment: got %v", err)
+	}
+	if err := Migration("X_ENV", "dev", "DATABASE_URL", ""); err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
+		t.Fatalf("empty dsn: got %v", err)
+	}
+}
+
+func TestHTTPSNeedsAHostname(t *testing.T) {
+	for _, raw := range []string{"https://:443", "https:///path", "https://user@/x"} {
+		if err := HTTPS("X_URL", raw); err == nil {
+			t.Fatalf("%q accepted", raw)
+		}
+	}
+}

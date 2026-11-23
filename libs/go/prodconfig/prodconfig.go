@@ -152,8 +152,30 @@ func NATSSecured(urlName, urls, credsName, creds string) error {
 // HTTPS returns an error unless raw is an absolute https:// URL with a host (rule R4).
 func HTTPS(name, raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return fmt.Errorf("%s must be an https:// URL, not %q", name, raw)
+	}
+	return nil
+}
+
+// Migration checks the settings a migrate command reads before it opens Postgres (rules R1 and
+// R2): envName is the service's environment variable and env its value, where an empty value
+// means production, as it does when the service serves. Outside dev, dsn must verify the server
+// certificate, so the migration Job cannot connect in plaintext while the pods it prepares refuse.
+func Migration(envName, env, dsnName, dsn string) error {
+	if env == "" {
+		env = "production"
+	}
+	if err := Environment(envName, env); err != nil {
+		return err
+	}
+	if dsn == "" {
+		return fmt.Errorf("%s is required", dsnName)
+	}
+	if Strict(env) {
+		if err := PostgresVerified(dsnName, dsn); err != nil {
+			return fmt.Errorf("%w (refused in %s)", err, env)
+		}
 	}
 	return nil
 }

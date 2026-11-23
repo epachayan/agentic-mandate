@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/epachayan/agentic-mandate/gateway/internal/store"
+	"github.com/epachayan/agentic-mandate/libs/go/prodconfig"
 	"github.com/epachayan/agentic-mandate/libs/go/telemetry"
 )
 
@@ -43,9 +43,9 @@ func main() {
 }
 
 func migrate(ctx context.Context) error {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		return errors.New("DATABASE_URL is required")
+	dsn, err := migrationDSN(os.Getenv)
+	if err != nil {
+		return err
 	}
 	st, err := store.OpenPostgres(ctx, dsn, 2)
 	if err != nil {
@@ -53,4 +53,15 @@ func migrate(ctx context.Context) error {
 	}
 	defer st.Close()
 	return st.Migrate(ctx)
+}
+
+// migrationDSN returns DATABASE_URL after the checks serve applies to it (ADR D33 R1 and R2):
+// MANDATE_ENV must be known (unset means production) and, outside dev, sslmode must be
+// verify-full or verify-ca.
+func migrationDSN(getenv func(string) string) (string, error) {
+	dsn := getenv("DATABASE_URL")
+	if err := prodconfig.Migration("MANDATE_ENV", getenv("MANDATE_ENV"), "DATABASE_URL", dsn); err != nil {
+		return "", err
+	}
+	return dsn, nil
 }
