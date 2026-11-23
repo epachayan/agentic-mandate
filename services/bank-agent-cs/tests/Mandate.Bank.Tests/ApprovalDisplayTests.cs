@@ -83,8 +83,8 @@ public sealed class ApprovalDisplayTests
     public async Task Go_approval_assertion_carries_the_prompt_display()
     {
         // Artefact written by the gateway's test run (cross-language contract, as InteropTests).
-        var evt = JsonDocument.Parse(File.ReadAllText(Path.Combine(Paths.Contracts, "testdata", "generated", "gateway-approval_decided.json")))
-            .RootElement.GetProperty("data");
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Paths.Contracts, "testdata", "generated", "gateway-approval_decided.json")));
+        var evt = doc.RootElement.GetProperty("data");
         var assertion = evt.GetProperty("assertion").GetString()!;
         var jwks = File.ReadAllText(Path.Combine(Paths.Contracts, "testdata", "generated", "gateway-jwks.json"));
         var clock = new ManualClock(new DateTimeOffset(new JsonWebToken(assertion).IssuedAt, TimeSpan.Zero).AddMinutes(1));
