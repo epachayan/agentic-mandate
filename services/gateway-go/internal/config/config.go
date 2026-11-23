@@ -271,7 +271,7 @@ func (c Config) productionErrors() []error {
 	if c.SMTPAllowPlaintext {
 		errs = append(errs, fmt.Errorf("SMTP_ALLOW_PLAINTEXT is refused in %s", c.Env))
 	}
-	if !strings.HasPrefix(c.LinkBaseURL, "https://") {
+	if prodconfig.HTTPS("LINK_BASE_URL", c.LinkBaseURL) != nil {
 		errs = append(errs, fmt.Errorf("LINK_BASE_URL must be https in %s", c.Env))
 	}
 	add(prodconfig.PostgresVerified("DATABASE_URL", c.DatabaseURL))
@@ -311,10 +311,10 @@ func (d Delegation) validate(env string) []error {
 	if d.TrustBundleFile == "" || d.RevocationURL == "" {
 		errs = append(errs, errors.New("DELEGATION_TRUST_BUNDLE_FILE and DELEGATION_REVOCATION_URL are required when DELEGATION_MODE is observe or enforce"))
 	}
-	if d.RevocationURL != "" && !strings.HasPrefix(d.RevocationURL, "https://") {
+	if d.RevocationURL != "" && prodconfig.HTTPS("DELEGATION_REVOCATION_URL", d.RevocationURL) != nil {
 		errs = append(errs, errors.New("DELEGATION_REVOCATION_URL must be https"))
 	}
-	if d.JWKSURL != "" && !strings.HasPrefix(d.JWKSURL, "https://") {
+	if d.JWKSURL != "" && prodconfig.HTTPS("DELEGATION_JWKS_URL", d.JWKSURL) != nil {
 		errs = append(errs, errors.New("DELEGATION_JWKS_URL must be https")) // CXR-11
 	}
 	if len(d.TrustAuthorityIDs) == 0 {

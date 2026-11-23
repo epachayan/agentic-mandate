@@ -367,4 +367,9 @@ NATS with TLS and per-service creds, give Postgres URLs `sslmode=verify-full` wi
 mount the WhatsApp verify token from a Secret; the production overlay does this. Dev and test keep
 plaintext so the e2e journey runs unchanged. Rejected: applying the refusals to production only
 (staging holds real-looking tokens and is where a misconfiguration should be found first), and
-matching the bank's port with `RequireHost` (it matches the Host header).
+matching the bank's port with `RequireHost` (it matches the Host header). Follow-up (review,
+2026-11-23): every `migrate` command now applies R1 and R2 before it opens Postgres (the gateway
+and trust migrate commands did not, so their migration Jobs, which set no environment and so run
+as production, accepted plaintext), through `prodconfig.Migration`; and every R4 check parses the
+URL and requires a host, where some still matched the `https://` prefix and accepted a bare
+`https://`.

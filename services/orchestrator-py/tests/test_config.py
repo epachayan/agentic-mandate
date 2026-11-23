@@ -116,3 +116,21 @@ def test_migration_needs_only_a_verified_database_url(monkeypatch: pytest.Monkey
     monkeypatch.delenv("MANDATE_DATABASE_URL")
     with pytest.raises(ValueError, match="MANDATE_DATABASE_URL is required"):
         load_migration_database_url()
+
+
+@pytest.mark.parametrize(
+    ("env", "override", "message"),
+    [
+        ("production", {"trust_url": "https://"}, "MANDATE_TRUST_URL"),
+        ("staging", {"trust_url": "https://:8443"}, "MANDATE_TRUST_URL"),
+        ("production", {"public_base_url": "https://"}, "MANDATE_PUBLIC_BASE_URL must be https"),
+        ("production", {"public_base_url": "https:///path"}, "MANDATE_PUBLIC_BASE_URL must be https"),
+        ("production", {"gateway_url": "https://:443"}, "MANDATE_GATEWAY_URL must be an https"),
+    ],
+)
+def test_hostless_https_urls_are_refused(
+    monkeypatch: pytest.MonkeyPatch, env: str, override: dict[str, object], message: str
+) -> None:
+    """ADR D33 R4: https checks parse the URL, so a bare "https://" with no host is refused."""
+    with pytest.raises(ValueError, match=message):
+        settings(monkeypatch, env=env, DELEGATION_MODE="enforce", **override)

@@ -21,9 +21,16 @@ def _read_file_overrides() -> None:
                 os.environ[key[: -len("_FILE")]] = f.read().rstrip("\r\n")
 
 
-def _https(name: str, url: str) -> None:
+def _is_https(url: str | None) -> bool:
+    """Whether url parses as https with a host (a bare "https://" is not)."""
+    if not url:
+        return False
     parts = urlsplit(url.strip())
-    if parts.scheme != "https" or not parts.netloc:
+    return parts.scheme == "https" and bool(parts.hostname)
+
+
+def _https(name: str, url: str) -> None:
+    if not _is_https(url):
         raise ValueError(f"{name} must be an https:// URL, not {url!r}")
 
 
@@ -116,14 +123,14 @@ class Settings(BaseSettings):
                 raise ValueError("DELEGATION_MODE must be set (observe or enforce) outside dev and test")
             if self.delegation_mode == "off":
                 raise ValueError("DELEGATION_MODE=off is refused outside dev and test")
-            if not self.trust_url or not self.trust_url.startswith("https://"):
+            if not _is_https(self.trust_url):
                 raise ValueError("MANDATE_TRUST_URL (https) is required outside dev and test")
         if self.env == "production":
             if self.svid_mode == "insecure-dev":
                 raise ValueError("MANDATE_SVID_MODE=insecure-dev is refused in production")
             if self.client_auth != "private_key_jwt":
                 raise ValueError("production requires private_key_jwt client authentication")
-            if not self.public_base_url.startswith("https://"):
+            if not _is_https(self.public_base_url):
                 raise ValueError("MANDATE_PUBLIC_BASE_URL must be https in production")
         if self.env in ("production", "staging"):
             self._check_transport()

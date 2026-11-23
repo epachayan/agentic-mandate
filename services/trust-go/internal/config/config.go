@@ -131,7 +131,7 @@ func (c *Config) productionErrors() []error {
 	if c.SVIDMode == "insecure-dev" {
 		errs = append(errs, fmt.Errorf("%s refuses SVID_MODE=insecure-dev", c.Env))
 	}
-	if !strings.HasPrefix(c.Issuer, "https://") || !strings.HasPrefix(c.JWKSURL, "https://") {
+	if prodconfig.HTTPS("OIDC_ISSUER", c.Issuer) != nil || prodconfig.HTTPS("OIDC_JWKS_URL", c.JWKSURL) != nil {
 		errs = append(errs, fmt.Errorf("%s requires https OIDC_ISSUER and OIDC_JWKS_URL", c.Env))
 	}
 	for _, err := range []error{

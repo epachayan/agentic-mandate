@@ -165,3 +165,33 @@ func TestDevAllowsPlaintextTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestHostlessHTTPSIsRefused: the https checks parse the URL, so "https://" without a host is not
+// accepted by a prefix match (ADR D33 R4).
+func TestHostlessHTTPSIsRefused(t *testing.T) {
+	cases := map[string]struct {
+		set  map[string]string
+		want string
+	}{
+		"link base":      {map[string]string{"LINK_BASE_URL": "https://"}, "LINK_BASE_URL must be https"},
+		"link base port": {map[string]string{"LINK_BASE_URL": "https://:443/"}, "LINK_BASE_URL must be https"},
+		"revocation":     {map[string]string{"DELEGATION_REVOCATION_URL": "https://"}, "DELEGATION_REVOCATION_URL must be https"},
+		"jwks":           {map[string]string{"DELEGATION_JWKS_URL": "https:///jwks"}, "DELEGATION_JWKS_URL must be https"},
+	}
+	for _, env := range []string{"production", "staging"} {
+		for name, c := range cases {
+			t.Run(env+"/"+name, func(t *testing.T) {
+				baseEnv(t)
+				t.Setenv("MANDATE_ENV", env)
+				t.Setenv("DELEGATION_MODE", "enforce")
+				for k, v := range c.set {
+					t.Setenv(k, v)
+				}
+				_, err := Load()
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("want an error containing %q, got %v", c.want, err)
+				}
+			})
+		}
+	}
+}

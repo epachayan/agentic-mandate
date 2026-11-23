@@ -141,3 +141,26 @@ func TestDevAllowsPlaintextTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestHostlessOIDCURLsAreRefused: the OIDC https check parses the URL, so "https://" without a
+// host is not accepted by a prefix match (ADR D33 R4).
+func TestHostlessOIDCURLsAreRefused(t *testing.T) {
+	for _, env := range []string{"production", "staging"} {
+		for name, set := range map[string]map[string]string{
+			"issuer":      {"OIDC_ISSUER": "https://"},
+			"issuer port": {"OIDC_ISSUER": "https://:8443/realms/mandate"},
+			"jwks":        {"OIDC_JWKS_URL": "https:///certs"},
+		} {
+			t.Run(env+"/"+name, func(t *testing.T) {
+				base(t)
+				t.Setenv("TRUST_ENV", env)
+				for k, v := range set {
+					t.Setenv(k, v)
+				}
+				if _, err := Load(); err == nil || !strings.Contains(err.Error(), "requires https OIDC_ISSUER and OIDC_JWKS_URL") {
+					t.Fatalf("want the https refusal, got %v", err)
+				}
+			})
+		}
+	}
+}
