@@ -8,7 +8,9 @@ production suitability requires deployment review and the limitations in [docs/s
 > registered with your bank, asks you to approve on WhatsApp, pays through Open Banking, and sends
 > a signed receipt by WhatsApp and email.
 
-The model **extracts; it never decides**. Payees come only from the bank's registry, policy is
+The model **extracts; it never decides** scopes, ceilings, payees outside the registry or policy.
+Its output selects among code-checked candidates: which registered payee a biller name matches,
+and which amount printed next to a rupee mark is due. Payees come only from the bank's registry, policy is
 evaluated beside the money, approvals are signed by the service that saw the human, and every
 payment is idempotent end to end. These controls constrain an orchestrator compromise while the
 gateway, bank agent, registry and policy remain trusted. The bank agent holds payment credentials

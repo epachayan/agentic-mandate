@@ -28,7 +28,8 @@ def run(root: Path, test_filter: str, *, failure: str | None = None, restore: bo
 
 
 def main() -> None:
-    """Run the UTF-16 boundary and approval-consumption mutations with restoration checks."""
+    """Run the UTF-16 boundary and approval-consumption mutations with restoration checks; with
+    MANDATE_TEST_PG set, also mutate the Postgres constraint and its mapping."""
     os.environ["GOWORK"] = "off"
     with tempfile.TemporaryDirectory(prefix="mandate-publication-") as directory:
         root = Path(directory)
@@ -59,7 +60,36 @@ def main() -> None:
         finally:
             fake.write_text(original, encoding="utf-8")
         run(root, "Approval_consumption_is_independent_of_equal_intent_hashes")
-    print("Both mutations killed; both restored baselines passed. Production sources untouched.")
+
+        if not os.environ.get("MANDATE_TEST_PG"):
+            print("POSTGRES MUTATIONS NOT RUN: set MANDATE_TEST_PG to an empty database to mutate the real control.")
+            print("Both fake-level mutations killed; both restored baselines passed. Production sources untouched.")
+            return
+        postgres_mutations(root)
+    print("All four mutations killed; every restored baseline passed. Production sources untouched.")
+
+
+def postgres_mutations(root: Path) -> None:
+    """Mutate the production single-use control itself: the UNIQUE column and its error mapping."""
+    test = "Postgres_end_to_end_with_service_and_settlement"
+    infra = root / "services/bank-agent-cs/src/Mandate.Bank.Infrastructure"
+    mutations = [
+        (infra / "Migrations/0001_init.sql", "approval_jti     text UNIQUE,", "approval_jti     text,",
+         "drop the approval_jti UNIQUE constraint", "approval jti unique in Postgres"),
+        (infra / "PostgresStore.cs", 'ex.ConstraintName == "payments_approval_jti_key"', 'ex.ConstraintName == "no_such_constraint"',
+         "stop mapping the approval_jti violation to approval_already_used", "payments_approval_jti_key"),
+    ]
+    run(root, test)
+    for path, marker, replacement, what, failure in mutations:
+        original = path.read_text(encoding="utf-8")
+        assert original.count(marker) == 1, f"marker not unique in {path.name}"
+        try:
+            path.write_text(original.replace(marker, replacement), encoding="utf-8")
+            print("MUTATION:", what, flush=True)
+            run(root, test, failure=failure)
+        finally:
+            path.write_text(original, encoding="utf-8")
+        run(root, test)
 
 
 if __name__ == "__main__":

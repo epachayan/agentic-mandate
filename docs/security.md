@@ -27,9 +27,9 @@ every environment.
 | T4 | Model hallucinates an amount or currency | `amount_appears_in`: the amount must sit next to a rupee mark in the email, so a date, year or account number does not count; `currency_of`: the currency is read in code from the amount text and never defaulted, and a disagreeing model currency drops the bill (ADR D31) | `test_amount_must_be_printed_as_money`, `test_bill_currency_is_decided_in_code`, `test_a_date_in_the_email_is_not_an_amount` |
 | T5 | Compromised orchestrator pays an attacker | bank agent pays only registered payees (hard deny, not approvable); it snapshots the creditor at acceptance and never rebuilds an uncertain retry from mutable registry data; above-threshold payments need a gateway-signed approval bound to the intent hash; mandate rules are re-checked under lock; limits are enforced by the bank agent and by the bank | `Hard_denials_cannot_be_approved_away`, `Approval_for_another_intent_does_not_unlock`, `Registry_edit_after_accept_does_not_change_creditor`, `Postgres_mandate_change_between_evaluation_and_commit_is_not_accepted` |
 | T5a | Compromised orchestrator shows the user one payee and pays another registered payee (the prompt text comes from the orchestrator, the intent hash binds only the payee id) | the gateway signs the payee text it showed in the assertion's `display` claim; the bank, which holds the registry, accepts the approval only if that text equals its own payee's sanitised name and masked account (ADR D30) | `Approval_showing_another_payee_does_not_unlock`, `Approval_without_display_does_not_unlock`, `Jwt_verifier_requires_and_returns_the_display_claim`, `TestAssertionSignsTheShownDisplay`, `TestPromptShowsTheSignedDisplay` (free-form body and template parameters carry the signed text), shared `approval-display-vectors.json`. The template wording itself is registered with Meta, outside this repository; only its parameter order (`whatsapp.Templates`) is pinned here |
-| T6 | Replay of an approval for a second payment | assertion `jti` is a unique column on payments | `One_approval_pays_once`, `Postgres_end_to_end...` |
+| T6 | Replay of an approval for a second payment | assertion `jti` is a unique column on payments (`payments_approval_jti_key`), mapped to `approval_already_used` | `Postgres_end_to_end_with_service_and_settlement` (the production control; `tools/publication_mutations.py` drops the constraint and the mapping in turn when `MANDATE_TEST_PG` is set); `One_approval_pays_once` (service logic against the in-memory store, which mirrors the constraint) |
 | T5b | Two registry payees have indistinguishable approval displays; Unicode text misleads the reader | Exact comparison binds the sanitised strings only. Truncation, control replacement and masked account suffixes can collide; confusables, format characters and split graphemes remain possible. No uniqueness or visual-safety control is implemented | `DisplaySecurityTests.Distinct_registry_payees_can_have_the_same_truncated_display`, `Confusables_invisibles_and_combining_sequences_are_not_normalised`; publication report |
-| T6a | Identical intent hashes mistaken for replay protection | Approval consumption is independent of hash equality: a new request key with a consumed `jti` is denied; the same request key returns the existing payment; a fresh approval may authorise the identical intent | `DisplaySecurityTests.Approval_consumption_is_independent_of_equal_intent_hashes`, `One_approval_pays_once`, `Postgres_end_to_end_with_service_and_settlement` |
+| T6a | Identical intent hashes mistaken for replay protection | Approval consumption is independent of hash equality: a new request key with a consumed `jti` is denied; the same request key returns the existing payment; a fresh approval may authorise the identical intent | `Postgres_end_to_end_with_service_and_settlement` (production store, mutation-checked as in T6); `DisplaySecurityTests.Approval_consumption_is_independent_of_equal_intent_hashes` and `One_approval_pays_once` (against the in-memory store) |
 | T7 | Token confusion (a receipt or other JWS presented as an approval) | distinct `typ` per artefact, validated; separate keys; a gateway-signed assertion counts only with `decision` "approved" and a `jti` | `Assertion_of_wrong_type_is_rejected`, `A_signed_decision_other_than_approved_is_not_an_approval`, `An_assertion_without_a_jti_cannot_be_consumed_and_is_refused` |
 | T8 | Over-privileged tokens | every call uses a token exchanged down to one audience and one scope; resource servers check `aud`, `scope`, `azp` | `test_approval_path_end_to_end` (scope set), auth tests |
 | T9 | `alg=none` / HS256 key confusion | algorithm allow-lists in all three validators | `TestRejectsAlgNoneAndHS256` |
@@ -105,7 +105,11 @@ CXR-21) in all four services.
   orchestrator behind an Envoy/Istio sidecar.
 * **Gateway JWKS is on the internal listener**, so the bank agent's SVID is allowed there. It
   cannot use the `/v1` API without a user token for audience `gateway`, which it cannot obtain.
-* **The approval prompt is the last line of defence for amounts.** The user sees the amount and
+* **The approval prompt is the last line of defence for amounts, when there is one.** Policy pays
+  without a prompt below the auto-approve limit to a payee paid before; the orchestrator adds a
+  prompt unless the sender check passes (T3, ADR D31, D34), and a compromised orchestrator need
+  not add one. There, only the mandate limits, the registry and the delegation ceiling bound the
+  amount. When a prompt is sent, the user sees the amount and
   the payee's display name and masked account. The orchestrator supplies that text, but the
   gateway signs it into the approval and the bank refuses an approval whose text is not its own
   registry entry for the payee being paid (T5a, ADR D30). Social engineering of the user is out of
@@ -120,6 +124,15 @@ CXR-21) in all four services.
   cutoff is applied. Supplementary characters count as one code point, not two UTF-16 units.
   Proposed identity/display changes are separate design work; see
   [publication-readiness.md](publication-readiness.md).
+* **Not everything bound is shown, and not everything shown is display-sanitised.** The intent
+  hash binds the `mandate_id`, and so the account debited, but the prompt does not show it; the
+  honest orchestrator refuses when more than one mandate fits (`pick_mandate`). The reference is
+  shown verbatim: the gateway rejects only C0 controls and DEL in it (contracts/canonical-intent.md),
+  so a compromised orchestrator can put bidirectional or line-separator characters, or misleading
+  words, on the line after the payee. WhatsApp formatting markers (`*`, `_`, `~`, backticks) in a
+  registry name or reference are rendered as formatting, not escaped. Proposed remedies (showing the
+  mandate, sanitising the reference like the display, escaping markup) change the prompt and need a
+  decision; they are not implemented.
 * **Payee registration is outside the agent.** It is synced from the bank or done by an
   operator (`import-registry`); the agent has no API to add a payee, by design.
 * **LLM provider.** Email text is sent to the LLM API. Choose a provider and region whose data

@@ -427,6 +427,26 @@ of possession, revocation latency, observe-mode non-enforcement, online file-hel
 an audit monitor that must be deployed, Python's post-handshake peer check, user social
 engineering and email content sent to an LLM provider. This review does not remove those risks.
 
+## Follow-up after the adversarial review (2026-11-29)
+
+An adversarial review of this state (branch `fix/review-followups`) found gaps that passing tests
+had hidden. Fixed in that branch:
+
+| Finding | Change | Evidence |
+|---|---|---|
+| The auto-pay sender check ignored the public suffix: `bescom.xyz`, `bescom.co.uk`, `notices.bescom.top` named the payee and skipped the prompt | Allowed-suffix list (ADR D34, `MANDATE_AUTOPAY_SENDER_SUFFIXES`) | 8 new orchestrator tests; restoring the any-suffix fallback fails 4 |
+| No test linked the WhatsApp prompt to the signed display: a body or template parameter naming another payee passed every gateway package | Fake records body and parameters; `TestPromptShowsTheSignedDisplay` | Both mutations now killed |
+| Removing the verifier's `decision` or `jti` check failed no test | `ApprovalVerifierRuleTests` (2 tests) | Both mutations now killed |
+| The replay mutation only exercised the in-memory fake | `tools/publication_mutations.py` mutates the Postgres UNIQUE constraint and its mapping when `MANDATE_TEST_PG` is set | Run in the e2e runner image against Postgres 16: all four mutations killed, every restored baseline passed (`mutations-postgres.log`) |
+| Docs overstated: "never decides", "last line of defence", sender "is the payee's own", T6 evidence | README, security.md T3, T5a, T6, T6a, T7 and residual risks corrected | |
+
+The full container suite on the starting state (`cbbc079`) was re-run with a freshly built runner
+image from the updated Dockerfile (`go version` in the image: go1.27.4 linux/amd64), which closes
+the fresh-runner-build gate above: all 10 suites passed, bank 89/0/0 with real infrastructure.
+The production service images were not rebuilt. The
+remaining design proposals (show the mandate, sanitise the reference, escape WhatsApp markup, bind
+sender domains in the registry) are listed in security.md and are not implemented.
+
 ## Unexecuted or unverifiable checks
 
 The updated Dockerfile must be rebuilt and audited; a cached-runtime source test is not that

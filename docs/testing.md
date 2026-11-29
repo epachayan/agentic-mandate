@@ -13,8 +13,10 @@ parameters show the same sanitised display the assertion signs (mutation-checked
 characters and confusables, split graphemes, and single-use approvals with equal intent hashes.
 Run `python tools/publication_mutations.py` to test an incorrect UTF-16 slice and a bypassed
 in-memory approval-consumption refusal in disposable copies, with baseline/restoration checks.
-The replay mutation tests the store fake; Postgres enforcement is tested separately by
-`Postgres_end_to_end_with_service_and_settlement` when `MANDATE_TEST_PG` is set.
+With `MANDATE_TEST_PG` set it also mutates the production control: it drops the
+`approval_jti` UNIQUE constraint, then the mapping of its violation to `approval_already_used`,
+and requires `Postgres_end_to_end_with_service_and_settlement` to fail each time. Without the
+variable it says so and does not claim the Postgres mutations.
 
 Fakes exist only for systems we do not own (WhatsApp, Google, the LLM API, the bank, SMTP).
 Everything we run in production (Postgres, NATS, OPA, Keycloak, SPIFFE mTLS) is real in the
