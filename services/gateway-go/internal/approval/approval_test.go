@@ -23,17 +23,21 @@ import (
 type fakeWA struct {
 	mu      sync.Mutex
 	prompts []string
+	bodies  []string   // free-form prompt text, as sent inside the 24 h window
+	params  [][]string // approval template parameters, as sent outside it
 	notes   []string
 	fail    error
 }
 
-func (f *fakeWA) Prompt(_ context.Context, to, body string, b []whatsapp.Button, _ []string) (string, error) {
+func (f *fakeWA) Prompt(_ context.Context, to, body string, b []whatsapp.Button, templateParams []string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return "", f.fail
 	}
 	f.prompts = append(f.prompts, to+"|"+b[0].ID)
+	f.bodies = append(f.bodies, body)
+	f.params = append(f.params, templateParams)
 	return "wamid.p", nil
 }
 
