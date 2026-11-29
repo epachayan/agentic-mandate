@@ -71,6 +71,11 @@ code points below U+0020 and U+007F become a space, white space (Go `unicode.IsS
 at both ends, then the text is cut to 60 code points (`payee_name`) or 24 (`masked_account`).
 Vectors: `testdata/approval-display-vectors.json`.
 
+The boundary vector retains 59 ASCII characters followed by U+1F50C as the 60th code point,
+and drops the following ASCII character. A UTF-16 code-unit slice would split its surrogate
+pair and is not conformant. This rule does not normalise Unicode, remove format characters,
+preserve grapheme clusters or guarantee that two registry entries have different displays.
+
 Bank-agent checks: signature against gateway JWKS; `typ`; `iss`; `aud`; `exp` (30 s leeway);
 `sub` equals the access token's `sub`; `intent_hash` equals the hash it computes from the request
 body; `decision == "approved"`; `jti` not seen before (unique constraint, stored with the payment);
@@ -78,6 +83,11 @@ body; `decision == "approved"`; `jti` not seen before (unique constraint, stored
 registry payee's display name and masked account (else `display_mismatch`). The intent hash binds
 the payee id; `display` binds what the user was told about that payee, so an orchestrator that
 sends one payee's id with another payee's name gets an approval the bank refuses.
+That refusal depends on the sanitised displays differing: equal truncated names and masked
+suffixes can collide. Exact string binding does not prove unique human-readable payee identity.
+Single-use `jti` consumption is a separate store invariant from intent-hash comparison: the same
+intent hash with a new request key cannot reuse a consumed approval. An idempotent retry of the
+original request returns the existing payment.
 
 ## 3. Payment receipt (issued by the bank agent)
 

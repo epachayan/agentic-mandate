@@ -25,6 +25,12 @@ Integration tests run when these are set (otherwise they skip):
 The tests also write sample events and JWKS to `contracts/testdata/generated/`, which the bank
 agent and contract tests consume, so run this suite first.
 
+Approval display text is signed after sanitising and code-point truncation. The shared vectors
+include a supplementary character at the 60-code-point boundary. This binds the prompt data;
+it does not guarantee unique payee displays or safe Unicode rendering. See
+[`docs/security.md`](../../docs/security.md) and the
+[publication report](../../docs/publication-readiness.md).
+
 ## Run
 
 ```sh

@@ -1,5 +1,19 @@
 # Testing
 
+Publication verification on 2026-11-29 is recorded in
+[publication-readiness.md](publication-readiness.md), including actual results, skips, commands
+and mutation evidence. The descriptions below identify suite scope, not proof of execution.
+
+Approval display regression coverage is shared by Go `TestSanitizeDisplayVectors` and C#
+`ApprovalDisplayTests.Sanitising_matches_the_shared_vectors`: 17 vectors, including 59 ASCII
+characters followed by a supplementary character and an ASCII suffix at a 60-code-point limit.
+`DisplaySecurityTests` characterises truncation/masking collisions, preserved Unicode format
+characters and confusables, split graphemes, and single-use approvals with equal intent hashes.
+Run `python tools/publication_mutations.py` to test an incorrect UTF-16 slice and a bypassed
+in-memory approval-consumption refusal in disposable copies, with baseline/restoration checks.
+The replay mutation tests the store fake; Postgres enforcement is tested separately by
+`Postgres_end_to_end_with_service_and_settlement` when `MANDATE_TEST_PG` is set.
+
 Fakes exist only for systems we do not own (WhatsApp, Google, the LLM API, the bank, SMTP).
 Everything we run in production (Postgres, NATS, OPA, Keycloak, SPIFFE mTLS) is real in the
 integration and end-to-end tests.

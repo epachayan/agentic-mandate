@@ -32,6 +32,13 @@ Integration tests run when these are set (otherwise they skip):
 The interop tests verify approval assertions produced by the gateway test suite, so run the
 gateway tests first. For restricted networks see `docs/build-offline.md` (`-p:MandateOffline=true`).
 
+`ApprovalDisplayTests` runs the same code-point sanitising vectors as Go, including a supplementary
+character at the cutoff. `DisplaySecurityTests` records display collisions and Unicode rendering
+limitations and checks approval consumption independently of equal intent hashes. Reproduce the
+UTF-16 and replay mutations with `python tools/publication_mutations.py` from the repository root.
+The display comparison binds sanitised strings; it does not establish unique visual identity.
+See the [publication report](../../docs/publication-readiness.md).
+
 ## Run
 
 ```sh

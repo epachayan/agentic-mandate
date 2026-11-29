@@ -1,8 +1,12 @@
 # Threat model
 
-Scope: the three services, their stores and the paths between them. Method: for each asset, who
+Scope: the four services, their stores and the paths between them. Method: for each asset, who
 could attack it and which control stops them. "Tested" names the test that would fail if the
 control were removed.
+
+The table is a test map. Actual publication-review executions, skips and limitations are in
+[publication-readiness.md](publication-readiness.md); a named test here is not a claim it ran in
+every environment.
 
 ## Assets
 
@@ -24,6 +28,8 @@ control were removed.
 | T5 | Compromised orchestrator pays an attacker | bank agent pays only registered payees (hard deny, not approvable); it snapshots the creditor at acceptance and never rebuilds an uncertain retry from mutable registry data; above-threshold payments need a gateway-signed approval bound to the intent hash; mandate rules are re-checked under lock; limits are enforced by the bank agent and by the bank | `Hard_denials_cannot_be_approved_away`, `Approval_for_another_intent_does_not_unlock`, `Registry_edit_after_accept_does_not_change_creditor`, `Postgres_mandate_change_between_evaluation_and_commit_is_not_accepted` |
 | T5a | Compromised orchestrator shows the user one payee and pays another registered payee (the prompt text comes from the orchestrator, the intent hash binds only the payee id) | the gateway signs the payee text it showed in the assertion's `display` claim; the bank, which holds the registry, accepts the approval only if that text equals its own payee's sanitised name and masked account (ADR D30) | `Approval_showing_another_payee_does_not_unlock`, `Approval_without_display_does_not_unlock`, `Jwt_verifier_requires_and_returns_the_display_claim`, `TestAssertionSignsTheShownDisplay`, shared `approval-display-vectors.json` |
 | T6 | Replay of an approval for a second payment | assertion `jti` is a unique column on payments | `One_approval_pays_once`, `Postgres_end_to_end...` |
+| T5b | Two registry payees have indistinguishable approval displays; Unicode text misleads the reader | Exact comparison binds the sanitised strings only. Truncation, control replacement and masked account suffixes can collide; confusables, format characters and split graphemes remain possible. No uniqueness or visual-safety control is implemented | `DisplaySecurityTests.Distinct_registry_payees_can_have_the_same_truncated_display`, `Confusables_invisibles_and_combining_sequences_are_not_normalised`; publication report |
+| T6a | Identical intent hashes mistaken for replay protection | Approval consumption is independent of hash equality: a new request key with a consumed `jti` is denied; the same request key returns the existing payment; a fresh approval may authorise the identical intent | `DisplaySecurityTests.Approval_consumption_is_independent_of_equal_intent_hashes`, `One_approval_pays_once`, `Postgres_end_to_end_with_service_and_settlement` |
 | T7 | Token confusion (a receipt or other JWS presented as an approval) | distinct `typ` per artefact, validated; separate keys | `Assertion_of_wrong_type_is_rejected` |
 | T8 | Over-privileged tokens | every call uses a token exchanged down to one audience and one scope; resource servers check `aud`, `scope`, `azp` | `test_approval_path_end_to_end` (scope set), auth tests |
 | T9 | `alg=none` / HS256 key confusion | algorithm allow-lists in all three validators | `TestRejectsAlgNoneAndHS256` |
@@ -69,7 +75,9 @@ CXR-21) in all four services.
 
 * **The Agent Trust Layer adds containment and attribution; it does not replace D3 to D6.**
   Separation of duties, per-call token exchange, policy beside the money and gateway-signed
-  approvals remain the controls that stop a single compromised service from paying an attacker.
+  approvals constrain an orchestrator compromise while the gateway, bank agent, registry and
+  policy remain trusted. The bank agent holds payment credentials and is part of the trusted
+  computing base; arbitrary execution there is not contained by its own application checks.
   Delegation narrows what a run may do and makes it revocable and attributable.
 * **No per-run proof of possession (D19).** Every run of the orchestrator shares the orchestrator's
   SVID, so anything holding that SVID can present any unexpired orchestrator delegation it has
@@ -102,6 +110,16 @@ CXR-21) in all four services.
   gateway signs it into the approval and the bank refuses an approval whose text is not its own
   registry entry for the payee being paid (T5a, ADR D30). Social engineering of the user is out of
   scope.
+* **Display binding is not unique payee identification.** The bank compares the gateway-signed
+  sanitised name (60 code points) and masked account (24 code points) with its registry. Distinct
+  names with the same retained prefix and accounts with the same masked suffix can match. Control
+  replacement also loses information. The intent hash still binds the payee id, but cannot make
+  an ambiguous display understandable to the human. The signature attests gateway prompt data,
+  not what the WhatsApp client rendered or what the user understood. Confusable letters, zero-width
+  and bidirectional format characters are preserved; no Unicode normalisation or grapheme-aware
+  cutoff is applied. Supplementary characters count as one code point, not two UTF-16 units.
+  Proposed identity/display changes are separate design work; see
+  [publication-readiness.md](publication-readiness.md).
 * **Payee registration is outside the agent.** It is synced from the bank or done by an
   operator (`import-registry`); the agent has no API to add a payee, by design.
 * **LLM provider.** Email text is sent to the LLM API. Choose a provider and region whose data

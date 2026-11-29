@@ -1,5 +1,12 @@
 # Design decisions
 
+Publication review (2026-11-29): D30's display binding compares sanitised strings, which can
+collide after truncation and account masking and can contain confusables or format characters.
+It does not establish a unique visual payee identity. The shared supplementary-character boundary
+vector and regression/mutation tests pin the existing code-point contract. No protocol or display
+policy is changed in this review. Options requiring architectural decisions are separated from
+necessary release fixes in [publication-readiness.md](publication-readiness.md).
+
 Short records of the choices that shape the system, and what was traded away.
 
 **D1. The LLM extracts; it never decides.** A fixed LangGraph state machine, not a ReAct agent
