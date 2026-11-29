@@ -7,6 +7,12 @@ updates:
   - package-ecosystem: gomod
     directory: /services/gateway-go
     schedule: { interval: weekly }
+  - package-ecosystem: gomod
+    directory: /services/trust-go
+    schedule: { interval: weekly }
+  - package-ecosystem: gomod
+    directory: /libs/go
+    schedule: { interval: weekly }
   - package-ecosystem: pip
     directory: /services/orchestrator-py
     schedule: { interval: weekly }
@@ -14,5 +20,5 @@ updates:
     directory: /services/bank-agent-cs
     schedule: { interval: weekly }
   - package-ecosystem: docker
-    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs]
+    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs, /services/trust-go, /tests/e2e]
     schedule: { interval: weekly }

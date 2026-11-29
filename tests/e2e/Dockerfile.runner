@@ -1,4 +1,4 @@
-FROM golang:1.27.0-bookworm AS go
+FROM golang:1.27.4-bookworm AS go
 FROM openpolicyagent/opa:1.10.1-static AS opa
 FROM mcr.microsoft.com/dotnet/sdk:10.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
