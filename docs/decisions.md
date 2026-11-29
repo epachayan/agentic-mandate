@@ -380,3 +380,20 @@ and trust migrate commands did not, so their migration Jobs, which set no enviro
 as production, accepted plaintext), through `prodconfig.Migration`; and every R4 check parses the
 URL and requires a host, where some still matched the `https://` prefix and accepted a bare
 `https://`.
+
+*D34 (fix, owner 2026-11-29). A payee's name under any suffix is not the payee's domain.* An
+adversarial review found that D31's label rule ignored the public suffix: `bescom.xyz`,
+`bescom.co.uk` and `notices.bescom.top` all yielded the label "bescom" and skipped the approval
+prompt. Unlike a spoofed From header, such domains can be registered by anyone and pass DKIM and
+DMARC. Now the sender's domain must end in a public suffix from an operator-configured list
+(`MANDATE_AUTOPAY_SENDER_SUFFIXES`; default the Indian `.in` second-level suffixes and `.com`), and
+the label registered directly under the longest matching suffix must name the payee. Any other
+suffix asks the human. An empty list makes every emailed bill ask. The list is configuration, never
+model output; dev and the e2e journey add the reserved `example` suffix their fakes use. Limits,
+unchanged in kind: anyone can still register the payee's name under an allowed suffix if the
+payee has not (`bescom.in` for a payee at `bescom.co.in`), an alias that is a common word
+(`electricity`) matches `electricity.in`, and the From header is still not authenticated. The real
+fix remains binding sender domains to payees in the bank registry (D31's later item). Rejected:
+bundling the full public-suffix list (it says where registrations happen, not who owns a name, so
+`bescom.xyz` would still pass), and disabling sender-based auto-payment outright (owner's choice
+to keep it for the default suffixes).

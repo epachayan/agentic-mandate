@@ -15,6 +15,7 @@ from mandate_orchestrator.events.dispatch import Dispatcher, LinkTickets, run_id
 from mandate_orchestrator.graph import rules
 from mandate_orchestrator.graph.builder import build
 from mandate_orchestrator.graph.messages import TRUST_DOWN
+from mandate_orchestrator.graph.rules import AUTOPAY_SENDER_SUFFIXES
 from mandate_orchestrator.graph.state import Deps
 from mandate_orchestrator.llm import Understanding
 
@@ -156,7 +157,8 @@ class World:
         self.store = MemoryStore()
         self.saver = saver or InMemorySaver()
         self.deps = Deps(tokens=self.tokens, gateway=self.gateway, bank=self.bank, brain=self.brain,  # type: ignore[arg-type]
-                         trust=self.trust, delegation_mode=mode, now=self.clock)
+                         trust=self.trust, delegation_mode=mode, now=self.clock,
+                         sender_suffixes=(*AUTOPAY_SENDER_SUFFIXES, "example"))  # fakes send from .example
         self.graph = build(self.saver)
         self.d = Dispatcher(self.graph, self.deps, self.store, LinkTickets(b"k" * 32), "https://agent.example")
 

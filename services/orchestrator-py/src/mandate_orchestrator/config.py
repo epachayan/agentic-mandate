@@ -107,6 +107,9 @@ class Settings(BaseSettings):
 
     approval_ttl_seconds: int = 900
     mail_lookback_days: int = 45
+    # Comma-separated public suffixes under which a payee's own sender domain may skip the approval
+    # prompt (ADR D34). Empty: every emailed bill asks. See graph/rules.py AUTOPAY_SENDER_SUFFIXES.
+    autopay_sender_suffixes: str = "in,co.in,gov.in,org.in,net.in,nic.in,ac.in,res.in,gen.in,firm.in,ind.in,com"
 
     # Agent Trust Layer (contracts/delegation.md). DELEGATION_MODE is the only source of the mode.
     delegation_mode: Literal["off", "observe", "enforce"] = Field(default="observe", validation_alias="DELEGATION_MODE")

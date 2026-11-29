@@ -23,6 +23,7 @@ from .config import Settings
 from .db import Database
 from .events.consumer import Consumer
 from .events.dispatch import Dispatcher, LinkTickets
+from .graph import rules
 from .graph.builder import build
 from .graph.state import Deps
 from .llm import LangChainBrain
@@ -98,6 +99,7 @@ def create_app(s: Settings) -> FastAPI:
         deps = Deps(tokens=tokens, gateway=Gateway(gw), bank=Bank(bk),
                     brain=LangChainBrain(s.llm_model, s.anthropic_api_key, s.llm_timeout_seconds, s.llm_base_url),
                     approval_ttl=s.approval_ttl_seconds, lookback_days=s.mail_lookback_days,
+                    sender_suffixes=rules.parse_suffixes(s.autopay_sender_suffixes),
                     trust=trust, delegation_mode=mode, run_currency=s.run_currency, run_max_amount_minor=s.run_max_amount_minor,
                     renew_margin=s.delegation_renew_margin_seconds)
         tickets = LinkTickets(base64.b64decode(s.link_ticket_key))

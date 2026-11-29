@@ -21,7 +21,7 @@ see the repository README and `docs/` for the full system setup and integration 
 | `graph/notifications.py` | `send_notification` and the refused-reply counter (ADR D24) |
 | `graph/messages.py` | replies shared by several nodes |
 | `graph/delegation.py` | run and payment agent certificates, renewal, revocation (contracts/delegation.md) |
-| `graph/rules.py` | deterministic rules: amounts printed as money, currency from the amount text, payee matching, sender domain, references, the fixed delegation scope table |
+| `graph/rules.py` | deterministic rules: amounts printed as money, currency from the amount text, payee matching, sender domain (only under the public suffixes in `MANDATE_AUTOPAY_SENDER_SUFFIXES`, ADR D34), references, the fixed delegation scope table |
 | `events/` | JetStream consumers and the event dispatcher (start or resume a run) |
 | `clients/` | `ServiceClient` (SPIFFE mTLS, retries) and the typed `Gateway`, `Bank` and `TrustAuthority` clients |
 | `security/` | token exchange, account linking, the credential keyring |

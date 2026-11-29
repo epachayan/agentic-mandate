@@ -72,16 +72,29 @@ BESCOM = {"payee_id": "payee-bescom", "display_name": "BESCOM", "aliases": ["bes
 
 
 @pytest.mark.parametrize("sender,want", [
-    ("BESCOM Billing <bills@bescom.example>", True),
+    ("BESCOM Billing <bills@bescom.example>", False),     # suffix not allowed by default (ADR D34)
     ("ebill@mail.bescom.co.in", True),
+    ("BESCOM <ebill@bescom.in>", True),
     ("noreply@bangaloreelectricity.in", True),            # an alias written as one word
     ("Me <me@gmail.com>", False),                         # a bill the user forwarded
     ("billing@bescom-billing.example", False),            # look-alike domain
     ("x@bescom.attacker.example", False),                 # payee name as a subdomain
+    ("x@bescom.co.in.attacker.com", False),               # allowed suffix inside another domain
+    ("billing@bescom.xyz", False),                        # payee name under another suffix
+    ("billing@bescom.co.uk", False),
+    ("pay@notices.bescom.top", False),
+    ("x@co.in", False),                                   # a bare suffix registers nothing
     ("BESCOM", False),                                    # no address at all
 ])
 def test_sender_must_be_the_payees_domain(sender, want):
     assert rules.sender_matches(sender, BESCOM) is want
+
+
+def test_sender_suffixes_are_configuration():
+    assert rules.parse_suffixes(" in, .CO.IN ,,example ") == ("in", "co.in", "example")
+    assert rules.sender_matches("bills@bescom.example", BESCOM, ("example",)) is True
+    assert rules.sender_matches("ebill@mail.bescom.co.in", BESCOM, ("in",)) is False  # label "co", not "bescom"
+    assert rules.sender_matches("ebill@mail.bescom.co.in", BESCOM, ()) is False        # empty list: always ask
 
 
 def test_payee_matching_refuses_ties_and_strangers():

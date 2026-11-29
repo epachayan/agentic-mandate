@@ -130,6 +130,7 @@ env MANDATE_ENV=dev MANDATE_HTTP_HOST=127.0.0.1 MANDATE_HTTP_PORT=58090 \
   MANDATE_SVID_CERT_FILE=$W/pki/orchestrator/svid.pem MANDATE_SVID_KEY_FILE=$W/pki/orchestrator/svid_key.pem MANDATE_SVID_BUNDLE_FILE=$W/pki/orchestrator/bundle.pem \
   MANDATE_LLM_BASE_URL=http://127.0.0.1:59000/anthropic ANTHROPIC_API_KEY=e2e-not-a-real-key \
   DELEGATION_MODE=enforce MANDATE_TRUST_URL=$TRUST_URL \
+  MANDATE_AUTOPAY_SENDER_SUFFIXES=in,co.in,com,example \
   PYTHONPATH="$ROOT/services/orchestrator-py/src" "$PY" -m mandate_orchestrator serve > "$W/logs/orchestrator.log" 2>&1 &
 echo $! >> "$W/pids"
 

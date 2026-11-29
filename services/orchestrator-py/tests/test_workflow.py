@@ -8,6 +8,7 @@ from mandate_orchestrator import canon
 from mandate_orchestrator.clients.base import Transient
 from mandate_orchestrator.events.dispatch import Dispatcher, LinkTickets, PoisonEvent, run_id_for
 from mandate_orchestrator.graph.builder import build
+from mandate_orchestrator.graph.rules import AUTOPAY_SENDER_SUFFIXES
 from mandate_orchestrator.graph.state import Deps
 from mandate_orchestrator.llm import BillExtraction
 
@@ -32,7 +33,9 @@ class World:
         self.store = MemoryStore()
         self.tickets = LinkTickets(b"k" * 32)
         self.saver = saver or InMemorySaver()
-        self.deps = Deps(tokens=self.tokens, gateway=self.gateway, bank=self.bank, brain=self.brain)  # type: ignore[arg-type]
+        # The fakes send from the reserved .example domain (RFC 2606), so it is an allowed suffix here.
+        self.deps = Deps(tokens=self.tokens, gateway=self.gateway, bank=self.bank, brain=self.brain,  # type: ignore[arg-type]
+                         sender_suffixes=(*AUTOPAY_SENDER_SUFFIXES, "example"))
         self.graph = build(self.saver)
         self.d = Dispatcher(self.graph, self.deps, self.store, self.tickets, "https://agent.example")
 
@@ -140,6 +143,17 @@ async def test_forwarded_small_bill_needs_approval():
     await w.d.handle(approval_decided(w.gateway.approvals[f"{RUN}:approval"], RUN, "approved", s["intent_hash"]))
     s = await w.state(RUN)
     assert s["payment"]["status"] == "accepted" and w.bank.submit_calls == [f"{RUN}:payment"]
+
+
+async def test_payee_name_under_another_suffix_needs_approval():
+    # bescom.xyz can be registered by anyone and pass DKIM; only the configured suffixes skip the
+    # prompt (ADR D34).
+    w = World()
+    w.gateway.mail = [{**bescom_mail("450.00"), "from": "BESCOM Billing <ebill@bescom.xyz>"}]
+    await w.d.handle(inbound("pay my bescom bill"))
+    s = await w.state(RUN)
+    assert f"{RUN}:approval" in w.gateway.approvals and w.bank.submit_calls == []
+    assert "sender_not_verified" in s["evaluation"]["reasons"] and s["bill"]["sender_verified"] is False
 
 
 async def test_small_bill_from_the_payees_domain_still_skips_approval():

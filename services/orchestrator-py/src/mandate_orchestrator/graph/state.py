@@ -10,6 +10,7 @@ from typing import NotRequired, TypedDict
 from ..clients.services import Bank, Gateway, TrustAuthority
 from ..llm import Brain
 from ..security.tokens import TokenService
+from .rules import AUTOPAY_SENDER_SUFFIXES
 
 # Payment statuses after which nothing changes.
 TERMINAL = {"settled", "failed", "rejected"}
@@ -43,6 +44,8 @@ class Deps:
     brain: Brain
     approval_ttl: int = 900
     lookback_days: int = 45
+    # Public suffixes under which a payee's own domain may skip the approval prompt (ADR D34).
+    sender_suffixes: tuple[str, ...] = AUTOPAY_SENDER_SUFFIXES
     # Agent Trust Layer (contracts/delegation.md). trust=None or mode "off": no certificates, no header.
     trust: TrustAuthority | None = None
     delegation_mode: str = "off"

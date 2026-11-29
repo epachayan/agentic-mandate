@@ -102,7 +102,7 @@ async def choose_payee(state: RunState, runtime: Runtime[Deps]) -> Command:
             deleg = await dlg.ensure_payment(state, d, intent.to_dict())
         except TrustFailure:
             return _end_with(TRUST_DOWN, "trust_unavailable")
-        bill = {**c, "sender_verified": rules.sender_matches(c["from"], m.payee)}
+        bill = {**c, "sender_verified": rules.sender_matches(c["from"], m.payee, d.sender_suffixes)}
         return Command(update={"bill": bill, "payee": m.payee, "mandate_id": mandate["mandate_id"],
                                "intent": intent.to_dict(), "intent_hash": intent.hash(), **deleg}, goto="evaluate")
     names = ", ".join(sorted({c["biller_name"] for c in state["bill"]["candidates"]}))

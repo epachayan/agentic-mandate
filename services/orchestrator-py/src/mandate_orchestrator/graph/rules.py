@@ -59,27 +59,42 @@ def currency_of(amount_text: str | None) -> str | None:
     return "INR" if _PRICED.search(amount_text) else None
 
 
-# Second-level labels that are part of a public suffix such as co.in or gov.uk.
-_SUFFIX_SLD = {"co", "com", "net", "org", "gov", "ac", "edu", "nic", "res", "ind", "gen", "firm"}
+# Public suffixes under which a sender may skip the approval prompt (ADR D34). Operator
+# configuration (MANDATE_AUTOPAY_SENDER_SUFFIXES), never model output. A sender under any other
+# suffix, such as bescom.xyz or bescom.co.uk, always gets a prompt.
+AUTOPAY_SENDER_SUFFIXES: tuple[str, ...] = (
+    "in", "co.in", "gov.in", "org.in", "net.in", "nic.in", "ac.in", "res.in", "gen.in", "firm.in", "ind.in", "com",
+)
 
 
-def _registrable_label(sender: str) -> str:
-    """The label a sender's organisation registered: "bescom" for ebill@mail.bescom.co.in."""
+def parse_suffixes(value: str) -> tuple[str, ...]:
+    """'in, co.in,.COM' -> ('in', 'co.in', 'com'): comma separated, case and leading dots ignored."""
+    return tuple(s for s in (p.strip().lstrip(".").casefold() for p in value.split(",")) if s)
+
+
+def _registrable_label(sender: str, suffixes: tuple[str, ...]) -> str:
+    """The label registered under one of the allowed public suffixes: "bescom" for
+    ebill@mail.bescom.co.in. The longest matching suffix wins; no match gives ""."""
     if "@" not in sender:
         return ""
     labels = [x for x in sender.rsplit("@", 1)[-1].strip().rstrip(">").casefold().split(".") if x]
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SUFFIX_SLD:
-        return labels[-3]
-    return labels[-2] if len(labels) >= 2 else ""
+    best = 0
+    for suffix in suffixes:
+        parts = suffix.split(".")
+        if len(parts) > best and len(labels) > len(parts) and labels[-len(parts):] == parts:
+            best = len(parts)
+    return labels[-best - 1] if best else ""
 
 
-def sender_matches(sender: str, payee: dict) -> bool:
-    """True when the email's sender domain is the payee's own: the registrable label equals a word
-    of the payee's display name or an alias, or an alias written as one word. A forwarded bill, a
-    look-alike domain (bescom-billing.example) or a free mail domain does not match, so a payment
-    from it needs a human approval (ADR D31). The From header is not authenticated (no DKIM check),
-    so this narrows auto-payment; it does not prove who sent the email."""
-    label = _registrable_label(sender)
+def sender_matches(sender: str, payee: dict, suffixes: tuple[str, ...] = AUTOPAY_SENDER_SUFFIXES) -> bool:
+    """True when the email's sender domain is the payee's own: the domain ends in an allowed public
+    suffix and the label registered under it equals a word of the payee's display name or an
+    alias, or an alias written as one word. A forwarded bill, a look-alike domain
+    (bescom-billing.example), the payee's name under another suffix (bescom.xyz) or a free mail
+    domain does not match, so a payment from it needs a human approval (ADR D31, D34). The From
+    header is not authenticated (no DKIM check) and the suffix list cannot tell who registered a
+    name, so this narrows auto-payment; it does not prove who sent the email."""
+    label = _registrable_label(sender, suffixes)
     if len(label) < 3:
         return False
     names = [payee.get("display_name", ""), *(payee.get("aliases", []) or [])]
