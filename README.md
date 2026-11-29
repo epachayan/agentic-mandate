@@ -1,7 +1,8 @@
 # Mandate
 
-A production-grade reference system for an AI agent that acts on a user's behalf across
-**WhatsApp, email and a bank**, and can be trusted with money.
+A reference system for an AI agent that acts on a user's behalf across
+**WhatsApp, email and a bank**. It demonstrates payment controls with fake external systems;
+production suitability requires deployment review and the limitations in [docs/security.md](docs/security.md).
 
 > On WhatsApp: *"pay my BESCOM bill"* → the agent reads the bill from Gmail, matches it to a payee
 > registered with your bank, asks you to approve on WhatsApp, pays through Open Banking, and sends
@@ -9,7 +10,9 @@ A production-grade reference system for an AI agent that acts on a user's behalf
 
 The model **extracts; it never decides**. Payees come only from the bank's registry, policy is
 evaluated beside the money, approvals are signed by the service that saw the human, and every
-payment is idempotent end to end. Compromising any single service is not enough to pay an attacker.
+payment is idempotent end to end. These controls constrain an orchestrator compromise while the
+gateway, bank agent, registry and policy remain trusted. The bank agent holds payment credentials
+and is part of the trusted computing base.
 
 The bank agent snapshots the creditor and payment initiation when it accepts a payment. A request
 with an uncertain bank outcome can therefore be retried with the same idempotency key even if the
@@ -17,7 +20,8 @@ live payee registry changes, while the first send still requires an active payee
 
 On top of that, the **Agent Trust Layer** gives every agent run, and every payment it makes, its
 own short-lived X.509 certificate with narrowed scopes and a money ceiling. It is verified by
-every service, revocable in under a second (with a kill switch per user or workload), recorded in
+the bank and gateway in enforce mode, revocable with a kill switch per user or workload (up to the 30 s
+list-staleness bound; about 1 s on the event path), recorded in
 an append-only Merkle-tree audit log, and checkable offline as dispute evidence. See the
 [report](docs/trust-layer/REPORT.md).
 
@@ -57,6 +61,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 | [docs/design.md](docs/design.md) | **The full HLD + LLD**: context, containers, trust boundaries, every flow, per-service internals, state machines, data models, failure handling, deployment, observability (22 diagrams) |
 | [docs/architecture.md](docs/architecture.md) | One-page summary: services, sequence diagram, standards, reliability properties |
 | [docs/security.md](docs/security.md) | Threat model: each threat, its control, and the test that proves it |
+| [docs/publication-readiness.md](docs/publication-readiness.md) | Public-release review: actual commands, results, mutation evidence, display limitations and outstanding checks |
 | [docs/decisions.md](docs/decisions.md) | Why it is built this way and what was traded away |
 | [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf)) |
 | [docs/roadmap.md](docs/roadmap.md) | What comes next: standards alignment, operations, the public release checklist |
@@ -76,7 +81,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 
 | Tool | Version | Needed for |
 |---|---|---|
-| Go | 1.26+ | gateway |
+| Go | 1.27.4+ (patched toolchain) | gateway, trust authority, shared Go |
 | .NET SDK | 10 | bank agent |
 | Python | 3.12+ | orchestrator, contract tools, e2e driver |
 | OPA | 1.10.x | policy tests (`build.ps1` downloads it into `.tools/` if missing) |
@@ -88,7 +93,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 **Windows (PowerShell):**
 
 ```powershell
-./build.ps1                       # build all three services and check the policy
+./build.ps1                       # build gateway, bank and orchestrator; check policy
 ./build.ps1 -Test                 # ...and run unit, policy and contract tests
 ./build.ps1 -Test -RenderKubernetes   # ...and render artifacts/kubernetes.yaml (needs kubectl)
 ```
@@ -100,7 +105,7 @@ Outputs go to `artifacts/`. Building requires no running infrastructure.
 **Linux / macOS:**
 
 ```sh
-make test        # policy, gateway, bank agent, orchestrator, cross-language contracts
+make test        # policy, all services, shared Go, contracts, differential and evidence
 make k8s         # render the production Kubernetes overlay
 ```
 
@@ -111,7 +116,7 @@ Integration tests skip unless their `MANDATE_TEST_*` variables are set (see
 Google, the LLM API, the bank, SMTP); Postgres, NATS, OPA, Keycloak and SPIFFE mTLS are real.
 
 **Everything, in containers (recommended):** runs every suite against real Postgres, NATS, OPA
-and Keycloak, then the full user journey across all three services.
+and Keycloak, then the full user journey across all four services.
 
 ```powershell
 # Windows with Rancher Desktop
@@ -125,17 +130,23 @@ make e2e
 ```
 
 Logs and results land in `artifacts/e2e/`. See [tests/e2e/README.md](tests/e2e/README.md).
+The full launcher runs gateway, trust, bank, orchestrator, policy, contracts, differential,
+evidence and journey/demo suites. Run `make libs-go` separately for the shared Go module.
+Current release-check results, skips and mutation evidence are in
+[docs/publication-readiness.md](docs/publication-readiness.md); the suite descriptions below are
+not a claim that every integration test ran in every environment.
 
-| Suite | Size |
+| Suite | Coverage |
 |---|---|
-| Policy (Rego) | 31 tests, ≥ 95 % coverage enforced |
-| Gateway (Go) | unit, store contract on memory + Postgres, JetStream, SPIFFE mTLS, API flows, delegation gate on every run route (all `mail:read` vectors through the API), revocation cache |
-| Trust authority (Go) | verifier on all golden vectors with per-rule mutation test, fuzz and property tests, store contract on memory + Postgres, API flows, kill switch |
-| Bank agent (C#) | 56 tests incl. real OPA, Postgres concurrency, Go → .NET approval and delegation interop |
-| Orchestrator (Python) | 85 tests incl. prompt injection, crash/retry, durability across restart, delegation scope table |
-| Contracts | 152 delegation golden vectors, a three-way differential test (Python, Go, C#) over 844 cases, every emitted event validated against `contracts/events`, Go-issued certificates checked by the Python reference |
-| End to end | 14-step journey plus 11 Agent Trust Layer steps through all four real services over mTLS, delegation enforced at the bank and the gateway, evidence (version 2, operator-only export) verified offline; rogue-agent demo (`make demo`, [docs/demo.md](docs/demo.md)) |
-| Evidence verifier | `tools/mandate-verify`: one valid bundle and one broken bundle per failure type (versions 1 and 2), RFC 9162 inclusion and consistency checks on independent vectors, Go audit proof and consistency interop |
+| Policy (Rego) | Payment/delegation denials and malformed input; 95% coverage gate |
+| Shared Go | Delegation vectors, per-rule mutations, fuzz seeds, transport and startup rules |
+| Gateway (Go) | Approval/display vectors, channel/API flows, memory/Postgres store, JetStream, mTLS and revocation |
+| Trust authority (Go) | Issuance, revocation, audit/Merkle proofs, memory/Postgres store and Go-issued interop fixtures |
+| Bank agent (C#) | Approval/display and replay, policy, settlement, Postgres concurrency, HTTP, Go interop and delegation |
+| Orchestrator (Python) | Deterministic model-output guards, graph durability, account linking and delegation |
+| Contracts | 152 delegation golden vectors, three-way differential over 844 cases, emitted event schemas and Go certificate interop |
+| End to end | User journey and trust-layer cases across four services over mTLS; separate rogue-agent demo |
+| Evidence verifier | Valid and broken v1/v2 bundles, RFC 9162 inclusion/consistency and Go audit interop |
 
 ## Repository layout
 
@@ -153,9 +164,11 @@ tools/          mandate-verify: offline evidence and audit-log consistency check
 
 ## Secrets and configuration
 
-No secrets are stored in this repository. All services read configuration from the environment,
+Release scans and their scope are recorded in [docs/publication-readiness.md](docs/publication-readiness.md). All services read configuration from the environment,
 and secrets from mounted files (`*_FILE` variables, or file-path settings in the bank agent).
-Test keys, SVIDs and certificates are generated at run time by `tests/e2e/pki.py` and `openssl`.
+Test keys, SVIDs and certificates are generated at run time by `tests/e2e/pki.py` and `openssl`;
+deterministic public certificates are also embedded as strings in golden-vector JSON. Test-only
+passwords and synthetic identities are fixtures, not production credentials.
 Production values in `deploy/k8s/overlays/production` are `REPLACE_ME` placeholders meant to be
 supplied by External Secrets / KMS. Production start-up refuses insecure settings (dev SVID mode,
 plaintext SMTP, non-https link URLs, secret-based client authentication).

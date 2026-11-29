@@ -18,8 +18,9 @@ and email with a signed receipt.
 | **trust-authority** | Go | agent certificates (online intermediate CA key), revocation list, hash-chained audit log with a Merkle tree | approval, receipt or bank keys, any path to the bank, the ability to pay |
 | **bank-agent** | C#, ASP.NET Core | payee and mandate registry, payment execution, spend limits, receipts and the bank's Open Banking credentials | Google tokens, WhatsApp credentials, the approval key |
 
-Each service holds exactly the secrets for the systems it talks to. Compromising any one of them
-alone is not enough to move money to an attacker:
+Each service holds the secrets for the systems it talks to. These boundaries constrain a
+compromised orchestrator while the gateway, bank agent, registry and policy remain trusted.
+The bank agent holds payment credentials and is part of the trusted computing base:
 
 * the orchestrator can ask for a payment, but the bank agent only pays **registered payees**,
   within the **mandate's limits**, and needs a **gateway-signed approval** above the auto-approve
@@ -35,7 +36,8 @@ gets its own X.509 agent certificate from the trust authority, and each payment 
 certificate bound to one payee, one currency and one ceiling. Every call carries the chain in
 `Mandate-Delegation`; the bank agent verifies it against the mTLS peer, the token subject and the
 signed revocation list before it touches anything, and policy hard-denies any mismatch. A run, a
-user or a workload can be revoked within seconds, and every issue and refusal is in a hash-chained
+user or a workload can be revoked (up to the 30 s list-staleness bound, about 1 s on the event
+path), and every issue and refusal is in a hash-chained
 audit log whose signed tree heads (ADR D26) let a monitor prove it was never rewritten. Contract:
 [contracts/delegation.md](../contracts/delegation.md); design:
 [trust-layer/REPORT.md](trust-layer/REPORT.md); ADRs D13 to D27.
@@ -119,8 +121,8 @@ sequenceDiagram
 * **Unknown outcomes are not failures.** A timeout or 5xx after the request reached the bank
   marks the payment `submitted` with `outcome_unknown` and resubmits with the same idempotency
   key. The creditor and initiation are captured when the payment is accepted, so these retries do
-  not depend on mutable registry state; the end-to-end run demonstrated recovery from four
-  consecutive bank 500s.
+  not depend on mutable registry state. Settlement tests cover retries and ownership of the
+  accepted instruction; current execution evidence is in [publication-readiness.md](publication-readiness.md).
 * **Crash-safe workflows.** LangGraph checkpoints each step to Postgres (`durability="sync"`); a
   run waiting for a human or a bank survives restarts (tested by tearing down and rebuilding the
   process); per-run advisory locks serialise events for one run across replicas.

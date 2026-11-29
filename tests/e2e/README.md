@@ -1,8 +1,10 @@
 # End-to-end tests
 
-Runs the real gateway (Go), orchestrator (Python) and bank agent (C#) over SPIFFE mTLS against
+Runs the real gateway (Go), orchestrator (Python), bank agent (C#) and trust authority (Go) over SPIFFE mTLS against
 real Postgres, NATS JetStream, OPA and Keycloak. Only systems we do not own are faked
 (`world.py`: WhatsApp Graph API, Google OAuth + Gmail, the LLM API, the bank's VRP API, SMTP).
+The test PKI generates the SPIFFE certificates locally; the journey exercises real mTLS and
+peer checks, but does not deploy a SPIRE server or agents.
 
 ## Run
 
@@ -37,8 +39,8 @@ tests/e2e/run.sh && python3 tests/e2e/journey.py; tests/e2e/stop.sh   # or: make
 |---|---|
 | `rancher.ps1` / `rancher.sh` | container launcher for Rancher Desktop (docker or nerdctl) |
 | `full.sh` | all service suites with real infrastructure, then the journey |
-| `run.sh` / `stop.sh` | start / stop the three services and the fakes |
-| `journey.py` | the 14-step user journey with assertions |
+| `run.sh` / `stop.sh` | start / stop the four services and the fakes |
+| `journey.py` | the user journey and trust-layer checks with assertions |
 | `world.py` | fakes for external APIs |
 | `pki.py` | generates a throwaway SPIFFE trust domain and SVIDs |
 | `kc_login.py` | drives the Keycloak login form (code + PKCE) |
@@ -47,6 +49,10 @@ tests/e2e/run.sh && python3 tests/e2e/journey.py; tests/e2e/stop.sh   # or: make
 All keys, certificates and passwords used here are generated per run or are test-only fixtures.
 
 ## The journey
+
+The core stages below are supplemented by the delegation, revocation and operator-only evidence
+checks in `journey.py`. See the [publication report](../../docs/publication-readiness.md) for
+executed results; this list is not a current test-count assertion.
 
 1. forged webhook signature → 401
 2. unlinked number → link invite
