@@ -36,7 +36,9 @@ def test_invalid_vectors(v):
 
 @pytest.mark.parametrize("text,want", [("Rs. 1,450.00", "1450.00"), ("₹ 12,34,567.5", "1234567.50"), ("INR 99", "99.00"),
                                        ("1450.00 or 1500.00", None), ("about a thousand", None), ("Rs. 0.00", None),
-                                       ("1,45,0.00", None), (None, None)])
+                                       ("1,45,0.00", None), (None, None),
+                                       ("-1450 INR", None), ("-Rs. 1,450.00", None), ("Rs. -1,450.00", None),
+                                       ("Rs. 1450.009", None)])
 def test_normalize_amount(text, want):
     assert rules.normalize_amount(text) == want
 
@@ -57,6 +59,28 @@ def test_amount_must_be_printed_as_money(amount, text):
     assert not rules.amount_appears_in(amount, text)
 
 
+@pytest.mark.parametrize("text", [
+    "Rs. 1450.009",         # more decimals than money has: not 1450.00
+    "Rs. 1450.0099",
+    "Rs. 1450.001",
+    "1450.009 INR",
+    "-1450 INR",            # a credit or refund, not a payable amount
+    "-Rs. 1,450.00",
+    "-\u20b91,450.00",
+    "Rs. -1,450.00",
+    "\u22121450 INR",        # U+2212 minus sign
+    "Rs. 21450.00",         # the amount is a suffix of a longer number
+    "21,450.00 INR",
+])
+def test_amount_token_must_be_a_whole_positive_number(text):
+    assert not rules.amount_appears_in("1450.00", f"Amount due: {text} by 20 Nov")
+
+
+@pytest.mark.parametrize("text", ["Rs. 1,450.00.", "Rs. 1,450.00, due 20 Nov", "(Rs. 1,450.00)", "Rs.1450/-"])
+def test_amount_token_boundaries_allow_ordinary_punctuation(text):
+    assert rules.amount_appears_in("1450.00", f"Amount due: {text}")
+
+
 @pytest.mark.parametrize("text", ["Rs. 1,450.00", "Rs.1450", "₹ 1,450.00", "INR 1450.00", "1,450.00 INR", "1450 rupees"])
 def test_amount_next_to_a_rupee_mark_counts(text):
     assert rules.amount_appears_in("1450.00", f"Amount due: {text} by 20 Nov")
@@ -66,6 +90,37 @@ def test_amount_next_to_a_rupee_mark_counts(text):
                                        ("EUR 1,450.00", None), ("$12.00", None), ("1,450.00", None), ("", None), (None, None)])
 def test_currency_is_read_from_the_amount_text(text, want):
     assert rules.currency_of(text) == want
+
+
+@pytest.mark.parametrize("text", [
+    "- 1450 INR", "- Rs. 1450", "− ₹ 1450", "Rs. 1450abc",
+    "Rs. 14,50", "Rs. 1,,450", "Rs. 1,450,00", "USD 1450 INR",
+    "₹1450 USD", "EUR Rs. 1450", "$ 1450 INR", "Rs. 1450.009",
+    "1450.001 INR", "Rs. 1450-", "Rs. 1450.00.009",
+])
+def test_money_parser_rejects_invalid_tokens_consistently(text):
+    assert rules.normalize_amount(text) is None
+    assert rules.currency_of(text) is None
+    # Compare all plausible partial numeric values, not just 1450.
+    for amount in ("1.00", "14.00", "50.00", "450.00", "1450.00", "145000.00"):
+        assert not rules.amount_appears_in(amount, f"Amount due: {text}")
+
+
+@pytest.mark.parametrize("text,amount", [
+    ("Rs.1450/-", "1450.00"), ("₹ 12,34,567.5", "1234567.50"),
+    ("INR 1,234,567.50", "1234567.50"), ("1450 rupees", "1450.00"),
+    ("(Rs. 1450)", "1450.00"), ("₹1450.00", "1450.00"),
+])
+def test_money_parser_accepts_valid_formats_consistently(text, amount):
+    assert rules.normalize_amount(text) == amount
+    assert rules.currency_of(text) == "INR"
+    assert rules.amount_appears_in(amount, f"Amount due: {text}, due 20 Nov")
+
+
+def test_bare_amount_does_not_establish_currency():
+    assert rules.normalize_amount("1450.00") == "1450.00"
+    assert rules.currency_of("1450.00") is None
+    assert not rules.amount_appears_in("1450.00", "Amount due: 1450.00")
 
 
 BESCOM = {"payee_id": "payee-bescom", "display_name": "BESCOM", "aliases": ["bescom", "bangalore electricity"]}

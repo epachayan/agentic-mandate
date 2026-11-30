@@ -4,59 +4,108 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 
-_CURRENCY_MARKS = re.compile(r"(₹|rs\.?|inr|rupees?)", re.IGNORECASE)
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
+# One lexical grammar for extraction, currency detection and grounding (ADR D31).
+# Scan the entire numeric candidate before validating it; never match a valid prefix
+# of a malformed number. ASCII digits are intentional for the payment wire format.
+_NUMBER = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
+_GROUPED = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|"
+                      r"[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3})(?:\.[0-9]{1,2})?")
+_PREFIX = re.compile(r"(?<!\w)(?:rs\.?|inr|rupees?)\s*$|₹\s*$", re.IGNORECASE)
+_SUFFIX = re.compile(r"\s*(?:inr|rupees?)(?!\w)", re.IGNORECASE)
+_SIGN = re.compile(r"[-+\u2212\u2010-\u2015\ufe63\uff0b\uff0d]\s*$")
+# Explicit common foreign currency markers, not a comprehensive currency detector.
+_FOREIGN = re.compile(r"(?<!\w)(?:USD|EUR|GBP|JPY|CNY|CAD|AUD|CHF|SGD|HKD|AED|"
+                      r"SAR|NZD|RUB|KRW|THB|MYR|IDR|BDT|PKR|LKR|NPR)(?!\w)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _MoneyToken:
+    amount: str
+    currency: str | None
+    start: int
+    end: int
+
+
+def _foreign_at_edge(text: str, *, before: bool) -> bool:
+    text = text.strip()
+    if not text:
+        return False
+    edge = text[-1] if before else text[0]
+    if unicodedata.category(edge) == "Sc" and edge != "₹":
+        return True
+    return any((m.end() == len(text) if before else m.start() == 0)
+               for m in _FOREIGN.finditer(text))
+
+
+def _money_tokens(text: str) -> Iterator[_MoneyToken]:
+    """Yield validated positive tokens, with optional explicit INR markers."""
+    for number in _NUMBER.finditer(text):
+        raw = number.group()
+        if not _GROUPED.fullmatch(raw):
+            continue
+        start, end = number.span()
+        prefix = _PREFIX.search(text[:start])
+        suffix = _SUFFIX.match(text, end)
+        if prefix:
+            start = prefix.start()
+        if suffix:
+            end = suffix.end()
+        left, right = text[:start], text[end:]
+        # No matching inside identifiers, decimals or signed numbers. Check the
+        # sign outside the currency marker too, including intervening whitespace.
+        if (left and (left[-1].isalnum() or left[-1] in "_.,")) or _SIGN.search(left):
+            continue
+        if right and (right[0].isalnum() or right[0] == "_" or re.match(r"[.,][.,0-9]", right)):
+            continue
+        if _foreign_at_edge(left, before=True) or _foreign_at_edge(right, before=False):
+            continue
+        # Do not accept an adjacent trailing sign. Conventional Indian /- is
+        # punctuation, not a negative sign; parentheses remain ambiguous.
+        if re.match(r"\s*[-+\u2212\u2010-\u2015\ufe63\uff0b\uff0d]", right):
+            continue
+        try:
+            value = Decimal(raw.replace(",", ""))
+            if not Decimal(0) < value < Decimal("1000000000000"):
+                continue
+        except InvalidOperation:
+            continue
+        yield _MoneyToken(f"{value:.2f}", "INR" if prefix or suffix else None, start, end)
+
+
+def _extracted_money(text: str | None) -> _MoneyToken | None:
+    """An extraction must contain one complete token, not arbitrary prose."""
+    if not text:
+        return None
+    text = text.strip()
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    if text.endswith("/-"):
+        text = text[:-2].rstrip()
+    tokens = list(_money_tokens(text))
+    if len(tokens) != 1 or tokens[0].start != 0 or tokens[0].end != len(text):
+        return None
+    return tokens[0]
 
 
 def normalize_amount(amount_text: str | None) -> str | None:
-    """'Rs. 1,450.00' -> '1450.00'. Rejects anything ambiguous rather than guessing."""
-    if not amount_text:
-        return None
-    t = _CURRENCY_MARKS.sub(" ", amount_text)
-    numbers = _NUMBER.findall(t)
-    if len(numbers) != 1:
-        return None
-    raw = numbers[0]
-    if not re.fullmatch(r"\d{1,3}(,\d{2,3})*(\.\d{1,2})?|\d+(\.\d{1,2})?", raw):
-        return None
-    try:
-        value = Decimal(raw.replace(",", "")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    except InvalidOperation:
-        return None
-    if value <= 0 or value >= Decimal("1000000000000"):
-        return None
-    return f"{value:.2f}"
-
-
-# An amount printed as money: a rupee mark before the number, or "INR"/"rupees" after it. Marks
-# must not be the tail of a word ("yours 2026" is not "rs 2026").
-_PRICED = re.compile(r"(?<![a-z])(?:₹|rs\.?|inr|rupees?)\s*(\d[\d,]*(?:\.\d{1,2})?)"
-                     r"|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:inr|rupees?)(?![a-z])", re.IGNORECASE)
+    """Normalize one complete positive amount; bare amounts remain supported."""
+    token = _extracted_money(amount_text)
+    return token.amount if token else None
 
 
 def amount_appears_in(amount: str, text: str) -> bool:
-    """Guard against a hallucinated amount: the normalised amount must be printed in the email as
-    money, next to a currency mark. A date, year, consumer number or other bare number in the email
-    does not count (ADR D31)."""
-    for m in _PRICED.finditer(text):
-        raw = m.group(1) or m.group(2)
-        try:
-            if Decimal(raw.replace(",", "")).quantize(Decimal("0.01")) == Decimal(amount):
-                return True
-        except InvalidOperation:
-            continue
-    return False
+    """Ground a canonical amount in an explicitly INR-priced token, not a balance proof."""
+    return any(token.currency == "INR" and token.amount == amount for token in _money_tokens(text))
 
 
 def currency_of(amount_text: str | None) -> str | None:
-    """The currency the extracted amount text itself shows, decided in code. Only INR marks are
-    recognised; anything else (no mark, "$", "EUR") is None, so the bill is not paid (ADR D31)."""
-    if not amount_text:
-        return None
-    return "INR" if _PRICED.search(amount_text) else None
+    """Only a complete, explicitly INR-priced extraction establishes currency."""
+    token = _extracted_money(amount_text)
+    return token.currency if token else None
 
 
 # Public suffixes under which a sender may skip the approval prompt (ADR D34). Operator
