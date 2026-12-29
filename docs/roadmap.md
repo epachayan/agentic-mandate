@@ -59,4 +59,3 @@ These were kept out of the structural refactor (ADR D29) so that it stayed a pur
 - CI green on main, including the e2e job.
 - Secret scanning and push protection on; main protected (pull requests, required checks).
 - Dependabot enabled for Go, Python, .NET, Docker and GitHub Actions.
-- Read README.md and docs/trust-layer/REPORT.md as an outside reader would.
