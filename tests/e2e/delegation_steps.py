@@ -12,6 +12,8 @@ import copy
 import json
 import os
 import pathlib
+import subprocess
+import sys
 import time
 
 import httpx
@@ -28,6 +30,21 @@ PG = "postgresql://postgres@127.0.0.1:55432"
 EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS = "urn:ietf:params:oauth:token-type:access_token"
 STALENESS = 30
+
+
+def _monitor(command: str) -> dict:
+    """Runs the audit log monitor as deployed, with keys pinned before the journey tampers with anything."""
+    state = W / "audit-monitor"
+    state.mkdir(exist_ok=True)
+    jwks = W / "audit-monitor-jwks.json"
+    if not jwks.exists():
+        with _mtls() as c:
+            jwks.write_text(c.get(f"{TRUST}/.well-known/jwks.json").raise_for_status().text)
+    out = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "audit-monitor" / "audit_monitor.py"), command,
+                          "--url", TRUST, "--state-dir", str(state), "--trust-jwks", str(jwks), "--svid-dir", str(W / "pki" / "audit-monitor"),
+                          "--server-id", "spiffe://mandate.internal/ns/mandate/sa/trust-authority"], capture_output=True, text=True, timeout=60)
+    assert out.stdout, out.stderr
+    return json.loads(out.stdout)
 
 
 def _mtls() -> httpx.Client:
@@ -190,6 +207,9 @@ def run(step, sub: str) -> None:
     assert payload["count"] <= n and payload["count"] > 0
     step(f"audit checkpoint signed over {payload['count']} entries")
 
+    # the audit log monitor stores that head; the log grows below, before it checks again (ADR D37)
+    assert _monitor("init")["result"] == "ok"
+
     # kill switch: the orchestrator may not revoke a user; the operator may, and new certificates stop
     r = c.post(f"{TRUST}/v1/revocations", headers={**revoke, "Idempotency-Key": f"{run_id}:kill-attempt"},
                json={"by": "sub", "value": sub, "reason": "attempt"})
@@ -205,3 +225,11 @@ def run(step, sub: str) -> None:
         "kind": "run", "run_id": run_id + "k", "scopes": ["notify:send"], "ttl_seconds": 600})
     assert r.status_code == 403 and _problem(r) == "principal_blocked", r.text
     step("orchestrator cannot revoke by sub (revoke_not_permitted); the operator can, and new certificates are refused (principal_blocked)")
+
+    seen = _monitor("check")
+    assert seen["result"] == "ok" and seen["tree_size"] > seen["previous_size"], seen
+    m = W / "pki" / "audit-monitor"
+    mc = httpx.Client(verify=spiffe_context(str(m / "svid.pem"), str(m / "svid_key.pem"), str(m / "bundle.pem")), timeout=15)
+    r = mc.get(f"{TRUST}/v1/audit/inclusion", params={"seq": 1, "tree_size": 1})
+    assert r.status_code == 403 and _problem(r) == "monitor_read_only", r.text
+    step(f"audit monitor: the log grew from {seen['previous_size']} to {seen['tree_size']} entries without a rewrite; it cannot read entries")

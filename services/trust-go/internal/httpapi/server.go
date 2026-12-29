@@ -59,6 +59,7 @@ type Server struct {
 	Validator     *auth.Validator
 	Issuers       []string // SPIFFE IDs that may issue and renew
 	Operators     []string // SPIFFE IDs that may use delegations:revoke_any
+	Monitors      []string // SPIFFE IDs that may only read what a log monitor needs (ADR D37)
 	Roots         []*x509.Certificate
 	Intermediates []*x509.Certificate
 	BundlePEM     []byte
@@ -99,7 +100,7 @@ func (s *Server) Internal() http.Handler {
 	mux.HandleFunc("GET /v1/audit/consistency", s.auditConsistency)
 	mux.HandleFunc("GET /.well-known/trust-bundle.pem", s.trustBundle)
 	mux.HandleFunc("GET /.well-known/jwks.json", s.jwks)
-	return mux
+	return s.confineMonitors(mux)
 }
 
 // Health returns the handler for the health listener.

@@ -165,6 +165,7 @@ jobs:
       - run: python contracts/tools/validate_samples.py gateway-message_received gateway-approval_decided bank-payment_accepted bank-payment_settled bank-payment_unresolved bank-payment_rejected trust-trust_revoked
       - run: python contracts/tools/validate_trust_samples.py
       - run: python contracts/tools/gen_merkle_vectors.py --check
+      - run: python -m unittest discover -s tools/audit-monitor
 
   e2e:
     runs-on: ubuntu-24.04
@@ -203,7 +204,8 @@ jobs:
       matrix:
         # The Go services build from the repository root because they import libs/go.
         svc: [{ name: gateway, dir: services/gateway-go, context: "." }, { name: orchestrator, dir: services/orchestrator-py, context: services/orchestrator-py },
-              { name: bank-agent, dir: services/bank-agent-cs, context: services/bank-agent-cs }, { name: trust, dir: services/trust-go, context: "." }]
+              { name: bank-agent, dir: services/bank-agent-cs, context: services/bank-agent-cs }, { name: trust, dir: services/trust-go, context: "." },
+              { name: audit-monitor, dir: tools/audit-monitor, context: "." }]
     steps:
       - uses: actions/checkout@v7
       # Provenance and SBOM attestations need a BuildKit (docker-container) builder.

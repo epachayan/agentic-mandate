@@ -45,6 +45,7 @@ trust serve
 | `ALLOWED_CALLERS` | SPIFFE IDs accepted at the TLS handshake |
 | `ISSUER_IDS` | SPIFFE IDs that may issue and renew (the orchestrator) |
 | `OPERATOR_IDS` | SPIFFE IDs that may use `delegations:revoke_any` |
+| `MONITOR_IDS` | SPIFFE IDs that may read signed tree heads and consistency proofs, and nothing else (ADR D37); they must also be in `ALLOWED_CALLERS` |
 | `WORKLOAD_SCOPES` | `spiffe://a=scope scope;spiffe://b=scope` |
 | `INTERMEDIATE_CERT_FILE`, `INTERMEDIATE_KEY_FILE` | the online CA; the root key is never read |
 | `TRUST_BUNDLE_FILE` | root + intermediates, published at `/.well-known/trust-bundle.pem` |

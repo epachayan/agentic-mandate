@@ -7,6 +7,7 @@ images:
   - { name: ghcr.io/epachayan/mandate-orchestrator, newTag: "1.0.0" }
   - { name: ghcr.io/epachayan/mandate-bank-agent, newTag: "1.0.0" }
   - { name: ghcr.io/epachayan/mandate-trust, newTag: "1.0.0" }
+  - { name: ghcr.io/epachayan/mandate-audit-monitor, newTag: "1.0.0" }
 configMapGenerator:
   - name: gateway-config
     literals:
@@ -56,6 +57,9 @@ configMapGenerator:
       - Bank__VrpJwsIssuer=REPLACE_ME_ORG_ID/REPLACE_ME_SOFTWARE_ID
       - DELEGATION_MODE=enforce
       - DELEGATION_TRUST_ISSUER=https://trust-authority.mandate.example
+  - name: audit-monitor-config
+    literals:
+      - TRUST_ISSUER=https://trust-authority.mandate.example
   - name: trust-authority-config
     literals:
       - TRUST_ENV=production

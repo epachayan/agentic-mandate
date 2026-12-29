@@ -36,6 +36,7 @@ suite orchestrator python -m pytest -q --junitxml="$W/orchestrator-tests.xml" se
 suite contracts bash -c 'python contracts/tools/validate_delegation_vectors.py && python contracts/tools/validate_delegation_vectors.py --mutations && python contracts/tools/validate_samples.py gateway-message_received gateway-approval_decided bank-payment_accepted bank-payment_settled bank-payment_unresolved bank-payment_rejected trust-trust_revoked && python contracts/tools/validate_trust_samples.py && python contracts/tools/gen_merkle_vectors.py --check'
 suite delegation-diff python contracts/tools/delegation_diff.py
 suite mandate-verify python -m unittest discover -s tools/mandate-verify -v
+suite audit-monitor python -m unittest discover -s tools/audit-monitor -v
 suite journey bash -c 'bash tests/e2e/run.sh && python tests/e2e/journey.py'
 suite demo bash -c 'bash tests/e2e/stop.sh; bash tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 python tests/e2e/journey.py && python tests/e2e/demo_rogue_agent.py'
 echo '==> full suite results'

@@ -164,3 +164,27 @@ func TestHostlessOIDCURLsAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestMonitorCannotHoldAnotherRole: a log monitor that could also issue, revoke or carry scopes
+// would not be read-only (ADR D37).
+func TestMonitorCannotHoldAnotherRole(t *testing.T) {
+	const monitor = "spiffe://mandate.internal/ns/mandate/sa/audit-monitor"
+	base(t)
+	t.Setenv("MONITOR_IDS", monitor)
+	c, err := Load()
+	if err != nil || len(c.MonitorIDs) != 1 {
+		t.Fatalf("monitor alone: %v", err)
+	}
+	for _, name := range []string{"ISSUER_IDS", "OPERATOR_IDS", "WORKLOAD_SCOPES"} {
+		t.Run(name, func(t *testing.T) {
+			value := monitor
+			if name == "WORKLOAD_SCOPES" {
+				value += "=mail:read"
+			}
+			t.Setenv(name, value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MONITOR_IDS") {
+				t.Fatalf("accepted: %v", err)
+			}
+		})
+	}
+}

@@ -60,9 +60,10 @@ spec:
           env:
             - { name: SVID_MODE, value: workload-api }
             - { name: SPIFFE_ENDPOINT_SOCKET, value: "unix:///spiffe-workload-api/spire-agent.sock" }
-            - { name: ALLOWED_CALLERS, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator" }
+            - { name: ALLOWED_CALLERS, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator,spiffe://mandate.internal/ns/mandate/sa/audit-monitor" }
             - { name: ISSUER_IDS, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator" }
             - { name: OPERATOR_IDS, value: "spiffe://mandate.internal/ns/mandate/sa/trust-operator" }
+            - { name: MONITOR_IDS, value: "spiffe://mandate.internal/ns/mandate/sa/audit-monitor" }  # tree heads and consistency proofs only (ADR D37)
             - { name: WORKLOAD_SCOPES, value: "spiffe://mandate.internal/ns/mandate/sa/orchestrator=approvals:request mail:read notify:send payees:read payments:initiate" }
             - { name: INTERMEDIATE_CERT_FILE, value: /secrets/intermediate/cert.pem }
             - { name: INTERMEDIATE_KEY_FILE, value: /secrets/intermediate/key.pem }

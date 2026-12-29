@@ -1,0 +1,140 @@
+# Audit log monitor (tools/audit-monitor, ADR D37): keeps the trust authority's signed tree heads and
+# checks that each new one extends the last. Its identity may read tree heads and consistency proofs
+# only, and it holds no secret besides its own SVID. Alerts: deploy/k8s/alerts/audit-monitor.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: audit-monitor
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: audit-monitor-state
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: audit-monitor
+spec:
+  schedule: "*/10 * * * *"
+  startingDeadlineSeconds: 300
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 2
+      podFailurePolicy:
+        rules:   # exit 1 means tampering is suspected: report it at once, do not retry
+          - { action: FailJob, onExitCodes: { containerName: monitor, operator: In, values: [1] } }
+      template:
+        metadata:
+          labels: { app.kubernetes.io/name: audit-monitor }
+        spec:
+          serviceAccountName: audit-monitor
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+          initContainers:
+            - name: spiffe-helper   # native sidecar: keeps running until the monitor exits
+              image: ghcr.io/spiffe/spiffe-helper:0.10.0
+              args: ["-config", "/etc/spiffe-helper/helper.conf"]
+              restartPolicy: Always
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts:
+                - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+                - { name: svid, mountPath: /run/spiffe }
+                - { name: helper-config, mountPath: /etc/spiffe-helper, readOnly: true }
+          containers:
+            - name: monitor
+              image: ghcr.io/epachayan/mandate-audit-monitor:latest
+              args:
+                - check
+                - --url=https://trust-authority:8443
+                - --server-id=spiffe://mandate.internal/ns/mandate/sa/trust-authority
+                - --trust-iss=$(TRUST_ISSUER)
+                - --trust-jwks=/keys/trust-jwks.json
+                - --svid-dir=/run/spiffe
+                - --state-dir=/state
+              envFrom: [{ configMapRef: { name: audit-monitor-config } }]
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 128Mi }
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts:
+                - { name: svid, mountPath: /run/spiffe, readOnly: true }
+                - { name: keys, mountPath: /keys, readOnly: true }
+                - { name: state, mountPath: /state }
+          volumes:
+            - { name: spire-agent-socket, csi: { driver: csi.spiffe.io, readOnly: true } }
+            - { name: svid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+            - { name: helper-config, configMap: { name: spiffe-helper } }
+            - { name: keys, configMap: { name: audit-monitor-trust-keys } }   # pinned by the operator, docs/operations.md
+            - { name: state, persistentVolumeClaim: { claimName: audit-monitor-state } }
+---
+# Stores the first head, once. Suspended: an operator starts it by hand (docs/operations.md), so losing
+# the stored head can never reset the monitor unnoticed.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: audit-monitor-init
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 2
+      podFailurePolicy:
+        rules:   # exit 1 means tampering is suspected: report it at once, do not retry
+          - { action: FailJob, onExitCodes: { containerName: monitor, operator: In, values: [1] } }
+      template:
+        metadata:
+          labels: { app.kubernetes.io/name: audit-monitor }
+        spec:
+          serviceAccountName: audit-monitor
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+          initContainers:
+            - name: spiffe-helper   # native sidecar: keeps running until the monitor exits
+              image: ghcr.io/spiffe/spiffe-helper:0.10.0
+              args: ["-config", "/etc/spiffe-helper/helper.conf"]
+              restartPolicy: Always
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts:
+                - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+                - { name: svid, mountPath: /run/spiffe }
+                - { name: helper-config, mountPath: /etc/spiffe-helper, readOnly: true }
+          containers:
+            - name: monitor
+              image: ghcr.io/epachayan/mandate-audit-monitor:latest
+              args:
+                - init
+                - --url=https://trust-authority:8443
+                - --server-id=spiffe://mandate.internal/ns/mandate/sa/trust-authority
+                - --trust-iss=$(TRUST_ISSUER)
+                - --trust-jwks=/keys/trust-jwks.json
+                - --svid-dir=/run/spiffe
+                - --state-dir=/state
+              envFrom: [{ configMapRef: { name: audit-monitor-config } }]
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 128Mi }
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts:
+                - { name: svid, mountPath: /run/spiffe, readOnly: true }
+                - { name: keys, mountPath: /keys, readOnly: true }
+                - { name: state, mountPath: /state }
+          volumes:
+            - { name: spire-agent-socket, csi: { driver: csi.spiffe.io, readOnly: true } }
+            - { name: svid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+            - { name: helper-config, configMap: { name: spiffe-helper } }
+            - { name: keys, configMap: { name: audit-monitor-trust-keys } }   # pinned by the operator, docs/operations.md
+            - { name: state, persistentVolumeClaim: { claimName: audit-monitor-state } }

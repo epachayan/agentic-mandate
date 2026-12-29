@@ -14,7 +14,9 @@ metadata:
   name: allow-dns-otel-nats-postgres
 spec:
   podSelector:
-    matchExpressions: [{ key: app.kubernetes.io/name, operator: Exists }]
+    matchExpressions:   # the audit monitor needs neither a database nor NATS; it has its own policy
+      - { key: app.kubernetes.io/name, operator: Exists }
+      - { key: app.kubernetes.io/name, operator: NotIn, values: [audit-monitor] }
   policyTypes: [Egress]
   egress:
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
@@ -105,9 +107,23 @@ spec:
         - podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } }
         - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
         - podSelector: { matchLabels: { app.kubernetes.io/name: trust-operator } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: audit-monitor } }   # tree heads and consistency proofs
       ports: [{ port: 8443 }]
     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
       ports: [{ port: 8080 }]   # kubelet probes
   egress:
     - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
+      ports: [{ port: 8443 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: audit-monitor
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: audit-monitor } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }]
       ports: [{ port: 8443 }]
