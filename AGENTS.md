@@ -16,12 +16,12 @@ Four services and their shared code:
 | `libs/go` | Go code the gateway and the trust authority share (ADR D28) | Go |
 | `contracts/` | wire contracts, schemas, golden vectors and the reference verifier | JSON, Python |
 | `policy/` | OPA policy for payments | Rego |
-| `deploy/`, `tests/e2e/`, `tools/` | Kubernetes and compose, the end-to-end journey and demo, mandate-verify | |
+| `deploy/`, `tests/e2e/`, `tools/` | Kubernetes and compose, the end-to-end journey and demo, mandate-verify, audit-monitor | |
 
 Infrastructure: Keycloak, OPA, NATS JetStream, Postgres, SPIFFE/SPIRE mTLS.
 
 Read before changing anything: README.md, docs/architecture.md, docs/security.md,
-docs/decisions.md (ADRs D1 to D29), and CONTRIBUTING.md "Code structure and naming" (ADR D29).
+docs/decisions.md (all ADRs), and CONTRIBUTING.md "Code structure and naming" (ADR D29).
 
 ## Status
 - The Agent Trust Layer is complete: a certificate authority for agents (root, trust-authority
@@ -31,7 +31,10 @@ docs/decisions.md (ADRs D1 to D29), and CONTRIBUTING.md "Code structure and nami
   risks: docs/trust-layer/REPORT.md.
 - The structural refactor is complete (ADRs D28 and D29): shared libs/go, one layering and one
   naming glossary in every service, linters enforced in CI.
-- Next work is listed in docs/roadmap.md. Take items from there; do not invent requirements.
+- Current work: docs/roadmap.md, "Status". It says what is merged, on which branch the rest is and what it
+  waits for. Everything is collected on the local branch `work/mandate-tasks`; the owner approves one merge
+  from it to main. Take items from the roadmap; do not invent requirements. Update the status row with your
+  merge.
 
 ## Invariants you must not break (from CONTRIBUTING.md and docs/decisions.md)
 1. The model extracts; it never decides. No LLM output may influence scopes, ceilings, payees or

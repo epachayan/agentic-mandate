@@ -12,12 +12,38 @@ Tasks 1 and 2 touch the same bank, contract and verifier files, so they run one 
 The owner reviews after task 3. Every task follows AGENTS.md: negative tests, a mutation check per
 new rule, docs and contracts in the same commit. Sources are public material only.
 
+### Status (2026-12-29)
+
+"Merged" means merged into `work/mandate-tasks`, not into main. Whoever merges a branch updates its row in
+the same merge.
+
+| Task | Status | Branch | What is left |
+|---|---|---|---|
+| 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing |
+| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | in progress | `feat/task-2-decision-evidence` | the code; then review |
+| 2 Decision evidence (D36), orchestrator | written, waiting for review | `feat/task-2-extraction-claim` | merge only together with the bank half, which must first accept `extraction_claim` |
+| 3 OWASP mapping | merged | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35` | recheck after task 2 |
+| 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | starts when task 2 is merged |
+| 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing |
+| 6 MCP server | needs the owner's go-ahead | | |
+| 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below |
+| 7 Monitor review fixes, `make e2e` exit status | written, waiting for review | `fix/monitor-review` | review, then merge |
+| 7 Timestamps, external bank response | needs the owner's go-ahead | | |
+| 8 Hostile-custodian demo | needs the owner's go-ahead | | |
+| Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | written, waiting for review | `fix/go-1.27.5` | review, then merge |
+| RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; recommends keeping certificates | `docs/rfc8693-comparison` | the owner's decision |
+| README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing |
+
+Before the one merge to main: every row above merged or deferred by the owner, a full run and `make lint`
+and `make audit` on `work/mandate-tasks`, and the owner's approval. The monitor has not run in a real
+Kubernetes cluster.
+
 ### Now
 
 | Task | Item | Why | Done when |
 |---|---|---|---|
 | 1 | An unknown bank outcome is never recorded as failed (ADR first) | the settlement worker signs `failed` or `rejected` for payments the bank may have taken, and can resubmit after the bank's idempotency window | a bank that accepts the payment but loses every reply never yields `failed`; reconciliation moves it to settled or rejected, or to failed only when the bank confirms no payment exists; removing the rule fails a test; no path can pay twice; receipt, events, evidence contract, mandate-verify, user message and runbook agree |
-| 2 | Record what decided each payment: policy hash, decision input hash and result, and the model and prompt version of the extraction (ADR D36) | a dispute can show who authorised a payment, but not which policy or extraction led to it | evidence version 3 binds the values; mandate-verify reports a changed or missing value; old bundle versions still verify; model output still never influences policy (invariant 1); implementation waits for D35 to merge |
+| 2 | Record what decided each payment: policy hash, decision input hash and result, and the model and prompt version of the extraction (ADR D36) | a dispute can show who authorised a payment, but not which policy or extraction led to it | evidence version 3 binds the values; mandate-verify reports a changed or missing value; old bundle versions still verify; model output still never influences policy (invariant 1); no authority depends on the extraction claim |
 | 3 | OWASP agentic mapping, ASI01 to ASI10 (`docs/owasp-agentic.md`) | an outside reader can see which agentic risks are controlled and which are not | the list is checked against the official OWASP source; each risk names its control and an existing test, or says "not covered"; no compliance claim |
 
 ### Next
