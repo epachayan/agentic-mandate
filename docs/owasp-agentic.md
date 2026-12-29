@@ -8,8 +8,8 @@ Version 2026, dated December 2025 on its cover. Sources read on 2026-12-29: the
 The ten identifiers and titles below reproduce the guide's section headings and the official
 2026 list. The URL's upload date does not change the December 2025 cover date. OWASP GenAI
 Security Project publishes the guide under
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); the Mandate analysis is original
-and this mapping page is shared under that license.
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). This page uses only its
+identifiers and titles; the analysis is Mandate's own.
 
 Repository baseline: `4080d92` (`work/mandate-tasks`), including D30 to D34. D35 and task 2 are
 pending integration and receive no control credit here. References T1 to T27 mean the threat
