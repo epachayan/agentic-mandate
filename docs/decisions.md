@@ -398,9 +398,9 @@ bundling the full public-suffix list (it says where registrations happen, not wh
 `bescom.xyz` would still pass), and disabling sender-based auto-payment outright (owner's choice
 to keep it for the default suffixes).
 
-## D36 (proposed)
+## Decision evidence (D36)
 
-*D36 (proposed 2026-12-29, awaiting the owner; design only). Record what decided each payment.*
+*D36 (owner 2026-12-29; design accepted, not implemented yet). Record what decided each payment.*
 
 **Problem.** At `f52844e`, `Mandate.Bank.Domain/Policy.cs` records only `allow`,
 `require_approval` and `reasons`. `PaymentService.cs` does not save the decision with the payment.
@@ -412,8 +412,8 @@ model; `llm.py` has unversioned prompt constants and returns structured fields w
 metadata. Today's evidence proves authorization and attribution, not the policy or extraction
 that preceded acceptance. These observations concern the baseline, not task 1's implementation.
 
-**Decision (proposed).** After D35 merges and the owner accepts this record, task 2 adds evidence
-version 3. C2SP checkpoints move to version 4. This record authorizes no implementation yet.
+**Decision.** After D35 merges, task 2 adds evidence
+version 3. C2SP checkpoints move to version 4.
 
 1. *Identify the policy OPA used, including its data.* Use one immutable, unoptimized snapshot
    bundle named `mandate`, containing all payment Rego and data, with no loose-file overlays or
@@ -473,8 +473,8 @@ version 3. C2SP checkpoints move to version 4. This record authorizes no impleme
    mandate limits and usage, prior-payment count, approval-validity flags, verified delegation
    claims and evaluation time. No email body, user message, raw prompt, tokens, bank credentials,
    account numbers or model response enter this record. Apply D27 operator-only export, existing
-   database protections and the payment evidence retention period; the owner must confirm that
-   period before implementation. Erasing the input later makes recomputation unavailable; a hash
+   database protections and the same lifetime as the payment's evidence (owner's
+   answers below). Erasing the input later makes recomputation unavailable; a hash
    alone does not restore it. Policy source artifacts contain configuration, not per-user input.
 
 3. *Record the submit decision that led to the committed payment.* A dry-run `evaluate` is not
@@ -599,10 +599,13 @@ input. Receipt binding detects later alteration under the bank key's trust assum
 compromised bank/OPA or receipt signer can lie. Policy reconstruction does not prove the external
 bank's ledger or what the user actually read. D35 outcome guarantees remain separate.
 
-**Open questions for the owner.** Accept the immutable bundle migration and strict revision/engine
-pinning? Confirm the retention period and operator handling for full decision inputs? Accept
-explicitly unavailable extraction metadata (including resumed legacy runs) rather than blocking
-payments for missing diagnostic claims? Recommended answers are yes, confirm the existing payment
-evidence period, and yes respectively. New verification and deployment details must be checked on
-the post-D35 integration commit before task 2 starts. Official OPA and RFC sources above were read
-on 2026-12-29; OPA 1.10.1 behavior still needs the proposed executable integration tests.
+**Owner's answers (2026-12-29).** The immutable policy bundle and the strict revision and engine
+pinning are accepted: a mismatch refuses the payment. The full decision input is kept exactly as long
+as the payment and its evidence, with the same operator-only access. No length is set for either
+today: payments are not purged, and receipt keys stay published for at least 400 days. If a purge is
+added later, it must remove both together. Missing extraction metadata, including that of resumed
+legacy runs, is recorded as unavailable and does not block the payment.
+
+**Before task 2 starts.** Check the verification and deployment details on the integration commit that
+contains D35. The OPA and RFC sources above were read on 2026-12-29; OPA 1.10.1 behavior still needs
+the integration tests listed here.
