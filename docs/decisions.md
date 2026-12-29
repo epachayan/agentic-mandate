@@ -397,3 +397,212 @@ fix remains binding sender domains to payees in the bank registry (D31's later i
 bundling the full public-suffix list (it says where registrations happen, not who owns a name, so
 `bescom.xyz` would still pass), and disabling sender-based auto-payment outright (owner's choice
 to keep it for the default suffixes).
+
+## D36 (proposed)
+
+*D36 (proposed 2026-12-29, awaiting the owner; design only). Record what decided each payment.*
+
+**Problem.** At `f52844e`, `Mandate.Bank.Domain/Policy.cs` records only `allow`,
+`require_approval` and `reasons`. `PaymentService.cs` does not save the decision with the payment.
+`Mandate.Bank.Infrastructure/Policy.cs` discards everything outside OPA's result. Kubernetes,
+compose and the e2e runner load loose policy files; Kubernetes enables console decision logs,
+but none provides a durable acceptance-linked decision record. Both `policy/payments.rego` and
+`policy/data/mandate_config.json` affect the answer. The orchestrator's `config.py` selects the
+model; `llm.py` has unversioned prompt constants and returns structured fields without response
+metadata. Today's evidence proves authorization and attribution, not the policy or extraction
+that preceded acceptance. These observations concern the baseline, not task 1's implementation.
+
+**Decision (proposed).** After D35 merges and the owner accepts this record, task 2 adds evidence
+version 3. C2SP checkpoints move to version 4. This record authorizes no implementation yet.
+
+1. *Identify the policy OPA used, including its data.* Use one immutable, unoptimized snapshot
+   bundle named `mandate`, containing all payment Rego and data, with no loose-file overlays or
+   other bundles. Its manifest owns the whole data namespace. Build a sorted content inventory:
+   an array sorted by ASCII path, of objects with `path` (bundle-relative ASCII path) and `sha256` (base64url without
+   padding over exact file bytes). It includes every Rego module and JSON data document,
+   initially `payments.rego` and `data.json` containing `mandate_config`; the builder checks that
+   this data equals the source config. No tests, generated manifest, signatures or inventory file
+   enter that array. Define `policy_hash = base64url_nopad(SHA-256(UTF-8(JCS(inventory))))`.
+   Archive the inventory and exact source bytes in the release artifact store by this hash.
+   Manifest `revision` is exactly that hash, avoiding a self-referential archive hash.
+
+   The trusted release build independently checks that the archive contains precisely the
+   inventoried policy/data and no extra policy inputs, and emits the bank's expected hash from
+   the same artifact. Pin the bundle artifact in deployment; disable policy/data mutation and require
+   a deployment to change revisions (polling, if used, serves only that immutable artifact).
+   Ask `POST /v1/data/mandate/payments/decision?provenance=true`
+   on every evaluation and persist that response's `provenance.bundles.mandate.revision` and OPA
+   version. Never fetch provenance in a separate request. Accept only the configured bundle name,
+   revision and tested OPA version, with a well-formed decision. Missing, extra, stale or mismatched
+   provenance is `policy_provenance_invalid`: fail closed before acceptance, hold no reservation
+   and send nothing. Configuration must not turn this into observe mode in production or staging.
+
+   OPA's [Data API provenance](https://www.openpolicyagent.org/docs/rest-api#provenance) includes
+   activated bundle revisions and engine version in the response. Its
+   [bundle manifest](https://www.openpolicyagent.org/docs/management-bundles#bundle-file-format)
+   carries a publisher-selected revision; a revision is not an OPA-computed content hash.
+   [Bundle roots](https://www.openpolicyagent.org/docs/management-bundles#bundle-file-format)
+   define ownership, and bundle-managed policy/data normally resist REST modification. Our build,
+   immutable deployment and access restrictions establish the content-to-revision link. OPA and
+   the bank remain trusted computing base; provenance is their report, not remote attestation.
+
+   | Alternative | What it establishes | Decision and mismatch handling |
+   |---|---|---|
+   | Bundle revision plus same-response provenance | Which activated release OPA reports for this query; our checked inventory identifies that release's code and data | Chosen; unknown revision or engine version fails closed |
+   | Digest stored in policy data and returned with the decision | Which digest value the evaluated rule read, provided the rule actually returns it | Rejected alone: edited Rego/data can keep an old digest; missing/mismatch would still have to fail closed |
+   | Bank hashes mounted files | Which bytes the bank can read at that moment | Rejected as execution proof: OPA may have loaded older bytes; disk hash mismatch fails readiness but disk agreement cannot validate an evaluation |
+
+   Console logs are diagnostic only. [OPA decision logs](https://www.openpolicyagent.org/docs/management-decision-logs)
+   can carry input, result, bundle revision and a decision id; record a returned id when available,
+   but do not depend on asynchronous log delivery for the acceptance transaction.
+
+2. *Capture the input actually sent.* Create the snake_case `PolicyInput` JSON once, with the
+   existing null-omission rules, and canonicalize that object with full
+   [RFC 8785 JCS](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2). Send those canonical
+   bytes as the value of the HTTP `input` member. Hash only that value, excluding the HTTP wrapper,
+   URL and headers: `input_hash = base64url_nopad(SHA-256(input_bytes))`. Store the canonical UTF-8
+   bytes alongside the hash, not a second serialization of a mutable object. Reject duplicate
+   members, invalid Unicode, nonfinite numbers and non-integer numeric inputs; bound integers to
+   the exactly representable range `[-9007199254740991, 9007199254740991]` before OPA. Preserve array
+   order and string code points; omit optional fields rather than invent defaults. The flat-string
+   intent canonicalizer (D12) cannot be reused without extending and testing nested objects,
+   arrays, booleans and numbers.
+
+   Store the input so an operator can recompute the recorded decision using the archived policy
+   and pinned engine. It retains subject id, actor client id/scopes, payee id, amount/currency,
+   mandate limits and usage, prior-payment count, approval-validity flags, verified delegation
+   claims and evaluation time. No email body, user message, raw prompt, tokens, bank credentials,
+   account numbers or model response enter this record. Apply D27 operator-only export, existing
+   database protections and the payment evidence retention period; the owner must confirm that
+   period before implementation. Erasing the input later makes recomputation unavailable; a hash
+   alone does not restore it. Policy source artifacts contain configuration, not per-user input.
+
+3. *Record the submit decision that led to the committed payment.* A dry-run `evaluate` is not
+   evidence of acceptance. Persist the successful `submit` evaluation's exact input, policy
+   identity, engine version and result in the same transaction as payment, approval consumption,
+   idempotency row, reservation and outbox event. Store the full result (`allow`,
+   `require_approval`, ordered `reasons`) and evaluation time. An OPA allow still needs the
+   existing locked mandate/period checks (D32); record their accepted outcome and the actual
+   locked mandate values and spent amount separately as `commit_checks`. Do not claim the earlier
+   OPA input was the locked snapshot. A refusal at commit creates no accepted-decision record.
+
+   An idempotent replay returns the original record and never re-evaluates or replaces it, even
+   after a policy/configuration change. In a concurrent insert race only the winning transaction's
+   evidence survives; the losing request returns the winner. Settlement, reconciliation and D35's
+   interim/final receipt replacement reuse the same immutable acceptance record. Policy changes
+   cannot rewrite what accepted an existing payment.
+
+4. *Label extraction provenance as a claim.* Choose an optional, bounded `extraction_claim`
+   object on the payment submission. It contains `source: orchestrator_claim`, configured model
+   identifier, provider-reported model identifier (nullable), provider request id (nullable), and
+   `prompt_hash`. Define the prompt hash over a versioned JCS descriptor containing exact system
+   prompt constants, human-message template, truncation limits and structured-output JSON schemas
+   for both classification and extraction. Archive that descriptor with the orchestrator release;
+   exclude substituted user/email text. Capture the metadata at extraction and checkpoint it so a
+   resumed run does not claim today's configuration for yesterday's extraction. None comes from
+   model-generated structured fields. A provider alias can drift; configured and reported names
+   remain claims, not proof that a provider ran a particular model or prompt.
+
+   Missing metadata does not grant or remove payment authority: record an explicit
+   `availability: unavailable` with reason `not_supplied`, or `legacy_checkpoint`. A supplied claim
+   has `availability: supplied`; required model/prompt fields must then be present and bounded,
+   else the request is malformed. Optional provider fields remain explicit nulls. The bank never
+   fills gaps from its own current configuration. Preserve the first accepted claim on replay;
+   exclude it from the payment's existing authority/idempotency fingerprint so retrying with new
+   metadata cannot change an accepted payment or create a second one.
+
+   Binding its digest into the trust authority's payment-certificate audit entry would establish
+   that the orchestrator made the claim by issuance time, with an independently logged copy. It
+   would still not establish truth, would extend trust issuance/audit contracts and couple
+   reissuance to extraction metadata. Reject that option for task 2; the signed bank receipt
+   binds the claim the bank received at acceptance. Keep D19's shared-SVID limitation explicit.
+
+5. *Keep evidence out of authority.* Pass extraction metadata in a separate application value
+   used only after authorization to build the evidence record. It never enters `PolicyInput`,
+   fixed scope mapping, configured ceilings, registry matching or payee selection. The
+   existing `test_no_model_output_can_add_a_scope` and
+   `test_adversarial_understanding_cannot_widen_the_run_certificate`
+   (`services/orchestrator-py/tests/test_delegation.py`) remain regression tests. Add proposed
+   `test_extraction_provenance_cannot_change_authority` there: vary every metadata field and its
+   absence while holding extraction fixed, then compare scopes, ceiling, payee and payment intent.
+   Add proposed bank `Extraction_claim_is_absent_from_policy_input` in `ServiceTests.cs`, comparing
+   the complete serialized input against a field allow-list and asserting identical authorization
+   decisions across metadata variants. Both must fail when metadata is wired into authority or
+   forwarded to OPA. These are required tests to implement, not claims about tests existing today.
+
+6. *One receipt digest binds the record.* Define `decision_evidence` schema version 1 as one
+   immutable object: payment id, subject, intent hash, accepted_at, query path, policy hash,
+   inventory, same-response provenance, canonical input as a JSON object, input hash, evaluation
+   time, decision result, `commit_checks` and extraction claim/availability. Each field is required;
+   explicit null is permitted only where specified above. Use JCS and the same base64url SHA-256
+   convention to compute `decision_evidence_hash`. Receipt claims directly include
+   `decision_evidence_version: 1` and `decision_evidence_hash`; all detailed values live in the
+   bundle's `decision_evidence`. The receipt's existing ids, intent hash and acceptance time must
+   equal the record's. Store canonical evidence bytes so export does not rebuild old claims.
+   D35 interim and final receipts carry that same digest; outcome and resolution provenance stay
+   in the receipt under D35, outside the acceptance object.
+
+   Version 3 exports retain version 2's audit/Merkle format and add this record. Verify its schema,
+   receipt binding, input hash, inventory hash, provenance revision, identity bindings and accepting
+   result (`allow: true` plus successful commit checks). Do not require an archived policy artifact
+   to check integrity; replaying Rego is a separate audit exercise, not a new offline verdict.
+   Engine reports and commit checks remain bank assertions. Versions 1 and 2 retain their original
+   verification rules and report decision evidence as unavailable. Prevent downgrade: a receipt
+   containing either new decision claim requires bundle version 3 and both claims; wrapping that
+   receipt in version 1 or 2 must fail. Legacy receipts without either claim can still verify.
+
+7. *Name failures.* Add `decision_evidence_missing` for a version 3 bundle/receipt with an absent
+   record, required member or digest claim. Add `decision_evidence_mismatch` for a changed value,
+   malformed supplied value, hash/identity/provenance mismatch, non-accepting result or downgrade
+   attempt. Check presence first, then schema and binding. An explicit valid `unavailable`
+   extraction claim passes integrity with a visible limitation; deleting that availability value
+   fails. Do not present it as authenticated model provenance or as a failed payment. Preserve
+   existing receipt, approval, certificate and audit failure names and D35's unknown-outcome rule.
+
+8. *Migration and required tests.* Migration `0005` adds nullable canonical evidence bytes/hash
+   and an evidence schema marker to payments, with an all-or-none constraint. Existing rows stay
+   legacy; do not fabricate history or re-sign old receipts. New code requires a complete record
+   for every newly accepted payment. Deploy the verifier accepting version 3 first, then migrate,
+   then replace all old bank replicas (API and settlement) before enabling version 3 acceptance/export; old
+   writers must be drained, not allowed to create new unevidenced payments indefinitely. Legacy
+   in-flight payments settle using the legacy receipt/bundle path. Receipt replacement must not
+   erase the digest. Contract changes and updates to security, testing, API, service READMEs and
+   operations belong to the later implementation commit, together with code.
+
+   | Required proposed test and location | Negative cases and mutation that must make it fail |
+   |---|---|
+   | `Policy_provenance_must_match_the_activated_bundle` (`bank` `InteropTests.cs`, real pinned OPA integration) | Different/missing revision, extra bundle, missing version, absent result; remove each response validation in turn; load a different valid bundle and query during replacement to check response/result pairing |
+   | `Policy_inventory_covers_code_and_data` (contract tools) | Change Rego, config, add an unlisted module/data file; omit each inventory/manifest validation in turn |
+   | `Decision_input_canonical_bytes_are_the_sent_bytes` (`bank` infrastructure tests and shared vectors) | Nested ordering, Unicode, optional omission, booleans, array order, integer boundaries, duplicate keys and invalid values; bypass canonicalization/validation or hash a reconstructed input |
+   | `Submit_saves_only_the_winning_acceptance_decision` (`bank` service and Postgres integration) | Dry-run then changed policy, mandate change, period race, duplicate key race, commit failure and restart; bypass transaction coupling or overwrite on replay |
+   | The two invariant tests in point 5 | Vary supplied/missing metadata; inject it into OPA input, scope mapping, ceiling or payee selection one at a time |
+   | `test_extraction_claim_survives_restart` (`orchestrator` delegation/workflow tests) | Change model/prompt config after checkpoint; bypass persisted metadata, source it from model output, or silently fill missing metadata |
+   | `test_decision_evidence_missing` and `test_decision_evidence_mismatch` (`tools/mandate-verify`) | Delete every required member/claim and alter each scalar, input, result, inventory and extraction value; independently bypass presence, digest, input hash, inventory hash, identity, accepting-result and downgrade checks |
+   | `Receipt_preserves_decision_digest_through_resolution` (`bank` settlement/evidence tests) | Interim/final/operator receipts, tampered export, legacy rows, round trip and partial/null database records; drop digest propagation or the all-or-none constraint |
+
+   Every mutation requires a passing baseline, one removed rule, a named failing test, restoration
+   and a passing baseline. Shared full-JCS vectors must agree between bank and offline verifier;
+   this does not change delegation verification rules or their three-way differential contract.
+   Keep existing v1/v2 fixture tests unchanged. Extend new-payment receipt/export expectations
+   only where version 3 and the digest are now required; enumerate each changed existing test and
+   its reason in the implementation commit and PR. Run relevant suites, `make test`, `make lint`
+   and deployment rendering then; this documentation proposal does not claim they passed.
+
+**Trade-offs and rejected options.** Full input retention permits recomputation but keeps personal
+financial data longer and enlarges exports. A digest without the input was rejected because it
+cannot reproduce a decision. Storing only the dry-run answer was rejected because approval,
+time and spend can change before submit. An independently logged extraction claim would improve
+chronology at cross-service cost, while proving no model execution. Policy bundles add build and
+deployment work, and mismatches cause an outage by design (invariant 3). Reject accepting a
+mounted-file digest or unchecked revision as proof, and reject treating model metadata as policy
+input. Receipt binding detects later alteration under the bank key's trust assumptions; a
+compromised bank/OPA or receipt signer can lie. Policy reconstruction does not prove the external
+bank's ledger or what the user actually read. D35 outcome guarantees remain separate.
+
+**Open questions for the owner.** Accept the immutable bundle migration and strict revision/engine
+pinning? Confirm the retention period and operator handling for full decision inputs? Accept
+explicitly unavailable extraction metadata (including resumed legacy runs) rather than blocking
+payments for missing diagnostic claims? Recommended answers are yes, confirm the existing payment
+evidence period, and yes respectively. New verification and deployment details must be checked on
+the post-D35 integration commit before task 2 starts. Official OPA and RFC sources above were read
+on 2026-12-29; OPA 1.10.1 behavior still needs the proposed executable integration tests.
