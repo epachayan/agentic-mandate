@@ -26,7 +26,8 @@
 | Delegation refusals | trust authority audit `outcome=deny` with `scope_widening` or `ceiling_exceeds_parent` | the orchestrator asked for more than its parent allows: possible compromise; consider revoking the workload |
 | Observe mode still on | `mode=observe` series present in production | finish the rollout (below) |
 | Replies refused by the gateway | `mandate_orchestrator_replies_refused_total` increases | users are getting no reply (ADR D24): `delegation_missing` usually means the trust authority is down or unreachable from the orchestrator; `delegation_revoked` a revoked run or a kill switch. Restore the trust authority; the affected users can be told through support, since the system cannot message them without a delegation |
-| Audit log not consistent | a monitor's `mandate_verify.py consistency` against the last stored signed tree head fails | treat as trust authority compromise or database tampering: stop issuance (scale the trust authority to zero), preserve the database, investigate (T22) |
+| Audit log check failed | `AuditLogCheckFailed`: an `audit-monitor` job failed (`deploy/k8s/alerts/audit-monitor.yaml`) | read the job's log line. `not_checked`: nothing could be verified; fix the cause it names. `tampering_suspected`: treat as trust authority compromise or database tampering: stop issuance (scale the trust authority to zero), preserve the database, investigate (T22) |
+| Audit log not checked | `AuditLogNotChecked`: no successful check for an hour | the monitor is stopped, not initialised or cannot reach the trust authority; a rewrite would go unnoticed until it runs again |
 
 ## Runbooks
 
@@ -93,12 +94,25 @@ the new key and drop the old one after an hour.
 **Audit verification**: fetch `GET /v1/audit/checkpoint`, then verify the hash chain in
 `audit_log` up to `count` and compare the head hash; a mismatch means the table was changed.
 
-**Audit monitoring** (ADR D26): every checkpoint is a signed tree head (`tree_size`, `root_hash`).
-A monitor outside the trust authority (a CronJob with an mTLS identity on the checkpoint's
-allow-list) stores each head it fetches and checks the next one against it:
-`GET /v1/audit/consistency?first=<old tree_size>&second=<new tree_size>`, then
+**Audit monitoring** (ADR D26, D37): every checkpoint is a signed tree head (`tree_size`,
+`root_hash`). The `audit-monitor` CronJob checks each new one against the last it stored.
+
+*Set up, once per environment:*
+1. Take the trust authority's public signing keys from where they were generated, not from the running
+   service, as a JWKS file, and pin them:
+   `kubectl -n mandate create configmap audit-monitor-trust-keys --from-file=trust-jwks.json`.
+2. Store the first head: `kubectl -n mandate create job --from=cronjob/audit-monitor-init audit-monitor-first`.
+   Keep the `tree_size` and `root_hash` it prints somewhere outside the cluster.
+3. Apply the alerts: `kubectl apply -n mandate -f deploy/k8s/alerts/audit-monitor.yaml`.
+
+*When a check fails:* the heads and the proof are kept in `failures/` on the `audit-monitor-state`
+volume; copy them out first. To repeat the check by hand:
 `python tools/mandate-verify/mandate_verify.py consistency old.jws new.jws proof.json --trust-jwks trust-jwks.json`.
-A failure means the log behind the newer head is not an extension of the older one.
+Never delete the stored head to clear the alert: `state_missing` means that someone already did.
+`checkpoint_stale` can also be a clock that is wrong by more than 5 minutes.
+
+*Rotating the signing key:* add the new public key to the ConfigMap before the trust authority uses it,
+and keep the old one until a head signed by the new key has been accepted.
 
 **Export dispute evidence** (ADR D27): as the operator (SPIFFE ID `.../sa/trust-operator`, client
 `mandate-operator` with scope `evidence:read`, audience bank-agent),

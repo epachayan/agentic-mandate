@@ -20,5 +20,5 @@ updates:
     directory: /services/bank-agent-cs
     schedule: { interval: weekly }
   - package-ecosystem: docker
-    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs, /services/trust-go, /tests/e2e]
+    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs, /services/trust-go, /tools/audit-monitor, /tests/e2e]
     schedule: { interval: weekly }

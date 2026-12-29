@@ -68,8 +68,8 @@ TRUST_ENV_VARS=(TRUST_ENV=dev HEALTH_ADDR=127.0.0.1:$TRUST_HEALTH_PORT INTERNAL_
   OIDC_ISSUER=$KC OIDC_JWKS_URL=$KC/protocol/openid-connect/certs ALLOWED_AGENTS=mandate-agent,mandate-operator
   SVID_MODE=files SVID_CERT_FILE=$W/pki/trust-authority/svid.pem SVID_KEY_FILE=$W/pki/trust-authority/svid_key.pem
   SVID_BUNDLE_FILE=$W/pki/trust-authority/bundle.pem
-  ALLOWED_CALLERS=$ORCH_ID,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator
-  ISSUER_IDS=$ORCH_ID OPERATOR_IDS=spiffe://mandate.internal/ns/mandate/sa/trust-operator
+  ALLOWED_CALLERS=$ORCH_ID,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator,spiffe://mandate.internal/ns/mandate/sa/audit-monitor
+  ISSUER_IDS=$ORCH_ID OPERATOR_IDS=spiffe://mandate.internal/ns/mandate/sa/trust-operator MONITOR_IDS=spiffe://mandate.internal/ns/mandate/sa/audit-monitor
   "WORKLOAD_SCOPES=$ORCH_ID=approvals:request mail:read notify:send payees:read payments:initiate"
   INTERMEDIATE_CERT_FILE=$TD/intermediate.pem INTERMEDIATE_KEY_FILE=$TD/intermediate_key.pem
   TRUST_BUNDLE_FILE=$TD/bundle.pem SIGNING_KEY_FILE=$TD/signing_key.pem)

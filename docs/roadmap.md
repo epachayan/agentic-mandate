@@ -32,7 +32,7 @@ new rule, docs and contracts in the same commit. Sources are public material onl
 | Task | Item | Why | Done when |
 |---|---|---|---|
 | 6 | MCP server for Mandate: read-only status first, authorization per tool | other agents could ask about payments without a new integration | the status tool follows the current MCP authorization specification; payment tools only after a review |
-| 7 | External evidence: RFC 3161 timestamps on tree heads, the deployed monitor (see Operations), the external bank's response in the bundle | today's evidence rests on Mandate's own keys and clocks | each item is in the evidence contract and checked by mandate-verify |
+| 7 | External evidence: RFC 3161 timestamps on tree heads, the deployed monitor (done, ADR D37), the external bank's response in the bundle | today's evidence rests on Mandate's own keys and clocks | each item is in the evidence contract and checked by mandate-verify |
 | 8 | Hostile-custodian demo: bank database or receipt key compromised | shows the limits of the evidence honestly | the demo states what still stands and what cannot be determined |
 
 Not in scope: Ethereum anchoring, a SCITT service, A2A, DPoP, CIBA, Shared Signals.
@@ -51,7 +51,6 @@ These were kept out of the structural refactor (ADR D29) so that it stayed a pur
 
 | Item | Why | Done when |
 |---|---|---|
-| A deployed audit log monitor | a consistency proof only helps if someone keeps signed tree heads and checks them (docs/operations.md) | a scheduled job stores tree heads and runs `mandate_verify.py consistency`; an alert fires on failure |
 | Online intermediate key in a KMS or HSM | the trust authority's `Signer` reads a file today | a KMS-backed `ca.Signer`, with the file signer kept for dev |
 | Per-run proof of possession (ADR D19 residual risk) | every run shares the orchestrator's SVID | a decision record and, if adopted, per-run keys bound in the run certificate |
 

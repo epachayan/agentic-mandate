@@ -609,3 +609,40 @@ legacy runs, is recorded as unavailable and does not block the payment.
 **Before task 2 starts.** Check the verification and deployment details on the integration commit that
 contains D35. The OPA and RFC sources above were read on 2026-12-29; OPA 1.10.1 behavior still needs
 the integration tests listed here.
+
+## Audit log monitor (D37)
+
+*D37 (owner 2026-12-29). A scheduled job keeps the trust authority's signed tree heads and checks that
+each new one extends the last.*
+
+**Problem.** D26 lets anyone holding an older signed tree head detect a rewritten log, but nothing kept
+those heads. A rewrite would have gone unnoticed.
+
+**Decision.**
+
+1. *One small program, the same check.* `tools/audit-monitor` fetches the current head and the
+   consistency proof, and calls the code behind `mandate_verify.py consistency`. It runs every 10
+   minutes as a CronJob. The stored head moves only after a successful check, so a failure repeats
+   until someone investigates.
+2. *Its own identity, confined by the trust authority.* Every allowed mTLS caller can read audit
+   entries, which name users and runs. The monitor (`MONITOR_IDS`) may call the checkpoint and
+   consistency routes only; every other route, including any added later, answers
+   `monitor_read_only`. Start-up refuses a monitor that is also an issuer, an operator or has scopes.
+   It is not the operator identity, which can use the kill switch.
+3. *Pinned keys.* The keys that sign tree heads come from a ConfigMap that an operator fills. Fetching
+   them from the trust authority would let a compromised one vouch for itself.
+4. *Nothing resets it quietly.* `init` stores the first head once, is started by hand, and refuses if
+   any head was ever stored. A missing head fails the check.
+5. *Two alerts.* A failed check, and no successful check for an hour. The second covers a monitor that
+   was stopped, never initialised or cannot reach the trust authority. Exit 1 (tampering suspected) is
+   not retried; exit 2 (nothing could be checked) is.
+
+**Rejected.** Running the check inside the trust authority (it would be checking itself). Using the
+operator identity (far more power than reading). Resetting to the current head when the stored one is
+missing (that is what an attacker would want).
+
+**Limits.** The monitor proves that the log was not rewritten since the first stored head; it says
+nothing about earlier entries, or about entries that were never logged. A rewrite and its repair
+between two runs go unseen. It runs in the same cluster: someone who controls the cluster can change
+the pinned keys, the stored head and the alerts together. An outside witness or RFC 3161 timestamps
+would close that, and stay in task 7.

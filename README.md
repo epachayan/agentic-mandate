@@ -162,7 +162,7 @@ deploy/         keycloak realm setup · k8s (kustomize) · compose    → deploy
 tests/e2e/      PKI generator, fakes for external APIs, launchers, journey driver
 .github/        CI: per-service tests on real Postgres/NATS/OPA, contract gate, e2e, signed images
 docs/           design, architecture, security, decisions, API, operations, testing, trust-layer report
-tools/          mandate-verify: offline evidence and audit-log consistency checks
+tools/          mandate-verify: offline evidence and audit-log consistency checks; audit-monitor: scheduled log check
 ```
 
 ## Secrets and configuration
