@@ -27,6 +27,7 @@ from .nodes import (
     evaluate,
     find_bill,
     notify_result,
+    notify_unresolved,
     reply,
     request_approval,
     submit_payment,
@@ -44,8 +45,9 @@ def build(checkpointer: Any) -> Any:
         ("choose_payee", choose_payee, ("evaluate", "reply")),
         ("evaluate", evaluate, ("submit_payment", "request_approval", "reply")),
         ("await_approval", await_approval, ("submit_payment", "reply")),
-        ("submit_payment", submit_payment, ("await_settlement", "notify_result", "request_approval", "reply")),
-        ("await_settlement", await_settlement, ("await_settlement", "notify_result")),
+        ("submit_payment", submit_payment, ("await_settlement", "notify_result", "notify_unresolved", "request_approval", "reply")),
+        ("await_settlement", await_settlement, ("await_settlement", "notify_result", "notify_unresolved")),
+        ("notify_unresolved", notify_unresolved, ("await_settlement",)),
     ]:
         g.add_node(name, fn, retry_policy=retry, destinations=dest)  # type: ignore[call-overload]  # a loop over differently typed nodes
     g.add_node("request_approval", request_approval, retry_policy=retry)

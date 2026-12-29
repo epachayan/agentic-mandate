@@ -206,7 +206,7 @@ def approval_decided(approval: dict, run_id: str, decision: str, intent_hash: st
 def payment_status(payment: dict, run_id: str, status: str, eid: str, reason: str | None = None) -> bytes:
     data = {"payment_id": payment["payment_id"], "client_reference": run_id, "subject": SUB, "intent_hash": payment["intent_hash"],
             "status": status, "occurred_at": "2026-11-07T10:03:00Z"}
-    if status in ("settled", "failed", "rejected"):
+    if status in ("unresolved", "settled", "failed", "rejected"):
         data["receipt"] = "eyJ.receipt.sig"
     if reason:
         data["reason"] = reason
