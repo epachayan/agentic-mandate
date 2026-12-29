@@ -75,7 +75,7 @@ contracts: delegation-vectors
 	$(PYTHON) contracts/tools/gen_merkle_vectors.py --check
 
 e2e:
-	tests/e2e/run.sh && $(PYTHON) tests/e2e/journey.py; tests/e2e/stop.sh
+	tests/e2e/run.sh && $(PYTHON) tests/e2e/journey.py; s=$$?; tests/e2e/stop.sh; exit $$s
 
 k8s:
 	kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production
