@@ -7,7 +7,7 @@
 | Webhook acknowledged | 99.9 % < 500 ms | gateway `http.server.duration{route=/webhooks/whatsapp}` |
 | Message → approval prompt | p95 < 20 s | trace duration `handle io.mandate.channel.message_received.v1` → gateway `POST /v1/approvals` |
 | Approval → bank submission | p95 < 5 s | `payments.submit` → first `payments.settle` span |
-| No payment stuck non-terminal | 0 older than 6 h | log `needs reconciliation`, `payments` rows `status in (accepted, submitted)` |
+| No payment stuck non-terminal | 0 older than 6 h | log `needs reconciliation`, `payments` rows `status in (accepted, submitted, unresolved)` |
 
 ## Alerts
 
@@ -18,8 +18,8 @@
 | Outbox backlog | `outbox` unpublished rows > 1000 or oldest > 5 min | NATS health, relay logs |
 | JetStream consumer lag | `orchestrator-*` num_pending > 500 | KEDA should be scaling; check LLM latency, DB pool |
 | Dead letters | messages on `mandate.dlq.orchestrator` | inspect payload; fix producer contract; republish |
-| Payment outcome unknown | settlement reaches the configured unknown-outcome attempt cap | query the bank by end-to-end id; see reconciliation |
-| Settlement internal error | settlement reaches the configured unexpected-error attempt cap with `internal_error` | inspect the exception and reconcile by end-to-end id before changing the row |
+| Payment unresolved | `mandate.payments.transitions{to=unresolved}` > 0 | ask the bank by end-to-end id; see reconciliation. The user has been told the outcome is not known and their period limit stays reserved |
+| Settlement internal error | a payment becomes unresolved or failed with reason `internal_error` | inspect the exception; reconcile an unresolved one as below. `failed` means it never left |
 | Policy unavailable | decision reason `policy_unavailable` | OPA sidecar health; payments fail closed meanwhile |
 | Delegation rejections | `mandate.delegation.verifications{mode=enforce,reason!=accept}` > 0 for 5 min | read the reason: `revocation_stale` (trust authority or network), `peer_mismatch`/`sub_mismatch` (possible replay), `bad_signature` (bundle drift) |
 | Revocation list stale | bank log `revocation list refresh failed` for > 30 s | trust authority health and the bank's mTLS path to it; payments fail closed meanwhile |
@@ -31,11 +31,30 @@
 ## Runbooks
 
 ### Reconciling a payment with an unknown outcome
-1. `SELECT id, end_to_end_id, bank_payment_id, attempts, reason FROM payments WHERE status='submitted' AND reason='outcome_unknown';`
-2. Ask the bank for the payment by `end_to_end_id` (or by `x-idempotency-key` = payment id).
-3. Never create a new payment for the same intent. If the bank has it, wait for the worker's
-   poll; if not, and the bank's idempotency window has passed, fail it so the user is told:
-   `UPDATE payments SET next_attempt_at = now() WHERE id = ...` after setting attempts to the cap.
+1. `SELECT id, subject, end_to_end_id, bank_payment_id, first_sent_at, attempts, reason FROM payments WHERE status='unresolved';`
+   A `submitted` payment is still being retried; leave it alone.
+2. Ask the bank for the payment by `end_to_end_id` (or by `x-idempotency-key` = payment id). Open
+   Banking has no API for this lookup, so it is a support request. Keep the bank's reference. For
+   `not_found`, the bank must say that it has no such payment and will not execute it later; an empty
+   search result is not enough. If the bank later contradicts a recorded answer, the final state does
+   not change: keep the bank's statement and treat it as an incident.
+3. Record the answer as the operator (SPIFFE ID `.../sa/trust-operator`, client `mandate-operator`
+   with scope `payments:reconcile`), with a new `Idempotency-Key`:
+   `POST /v1/payments/{id}/reconciliation {"sub":"<user sub>","outcome":"settled|rejected|not_found","bank_reference":"<reference>"}`.
+   The bank agent signs the final receipt and the user is told. `not_found` is refused with
+   `outcome_not_proven` until 24 h after `first_sent_at`: until then a delayed request can still land.
+4. Never create a new payment for the same intent, and never change `status`, `attempts`,
+   `first_sent_at` or `next_attempt_at` by hand: that can send the payment again.
+
+A payment with a `bank_payment_id` is still polled every 5 minutes and may settle by itself.
+**Deploying ADR D35** (migration 0004): deploy the orchestrator first. Scale the bank agent to zero and
+wait until every old pod is gone (`kubectl wait --for=delete pod -l app.kubernetes.io/name=bank-agent`),
+including pods on unreachable nodes. Then migrate, and only then start the new version. A rolling
+update is not safe: an old worker sends without recording it, and the database cannot tell. For the
+same reason do not roll back to an older version.
+
+**Clocks:** the 23 h limit on resubmission assumes that the bank agent's nodes keep synchronised time
+(NTP). Alert on a clock offset above 1 minute.
 
 An uncertain retry uses the creditor and initiation snapshot captured at acceptance. Do not edit
 that snapshot during reconciliation. Legacy rows without a snapshot still use the registry; if

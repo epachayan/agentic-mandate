@@ -8,8 +8,11 @@ public enum PaymentStatus
     Accepted,
     /// <summary>Sent to the bank; outcome pending.</summary>
     Submitted,
+    /// <summary>It may have reached the bank and nobody knows the outcome yet (ADR D35). Not terminal: only
+    /// the bank's answer, polled or recorded by an operator, closes it.</summary>
+    Unresolved,
     Settled,
-    /// <summary>Technical failure after retries, or an unknown outcome the bank later reported failed.</summary>
+    /// <summary>It provably never reached the bank, or the bank confirmed it holds no such payment.</summary>
     Failed,
     /// <summary>The bank refused the instruction.</summary>
     Rejected,
@@ -19,10 +22,14 @@ public static class PaymentStatusExtensions
 {
     public static bool IsTerminal(this PaymentStatus s) => s is PaymentStatus.Settled or PaymentStatus.Failed or PaymentStatus.Rejected;
 
+    /// <summary>States that carry a signed receipt: final ones, and the interim one of an unresolved payment.</summary>
+    public static bool HasReceipt(this PaymentStatus s) => s == PaymentStatus.Unresolved || s.IsTerminal();
+
     public static string Wire(this PaymentStatus s) => s switch
     {
         PaymentStatus.Accepted => "accepted",
         PaymentStatus.Submitted => "submitted",
+        PaymentStatus.Unresolved => "unresolved",
         PaymentStatus.Settled => "settled",
         PaymentStatus.Failed => "failed",
         PaymentStatus.Rejected => "rejected",
@@ -33,6 +40,7 @@ public static class PaymentStatusExtensions
     {
         "accepted" => PaymentStatus.Accepted,
         "submitted" => PaymentStatus.Submitted,
+        "unresolved" => PaymentStatus.Unresolved,
         "settled" => PaymentStatus.Settled,
         "failed" => PaymentStatus.Failed,
         "rejected" => PaymentStatus.Rejected,
@@ -65,6 +73,14 @@ public sealed record Payment
     public string? Receipt { get; init; }
     public long Version { get; init; }
 
+    /// <summary>The first attempt that may have reached the bank, saved before the request is sent. Null
+    /// means the bank provably has nothing (ADR D35).</summary>
+    public DateTimeOffset? FirstSentAt { get; init; }
+    /// <summary>The operator who recorded the bank's answer, its reference and the call's idempotency key.</summary>
+    public string? ResolvedBy { get; init; }
+    public string? BankReference { get; init; }
+    public string? ResolutionKey { get; init; }
+
     // Dispute evidence (contracts/evidence.md), recorded when the payment is accepted.
     /// <summary>Serial of the payment certificate the bank verified; signed into the receipt.</summary>
     public string? DelegationSerial { get; init; }
@@ -77,8 +93,9 @@ public sealed record Payment
 
     private static readonly Dictionary<PaymentStatus, PaymentStatus[]> Allowed = new()
     {
-        [PaymentStatus.Accepted] = [PaymentStatus.Submitted, PaymentStatus.Settled, PaymentStatus.Rejected, PaymentStatus.Failed],
-        [PaymentStatus.Submitted] = [PaymentStatus.Settled, PaymentStatus.Rejected, PaymentStatus.Failed],
+        [PaymentStatus.Accepted] = [PaymentStatus.Submitted, PaymentStatus.Unresolved, PaymentStatus.Settled, PaymentStatus.Rejected, PaymentStatus.Failed],
+        [PaymentStatus.Submitted] = [PaymentStatus.Unresolved, PaymentStatus.Settled, PaymentStatus.Rejected],
+        [PaymentStatus.Unresolved] = [PaymentStatus.Settled, PaymentStatus.Rejected, PaymentStatus.Failed],
     };
 
     public static Payment NewAccepted(string subject, string clientReference, PaymentIntent intent, string? approvalJti,

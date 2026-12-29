@@ -64,6 +64,11 @@ public sealed class JwsReceiptSigner : IReceiptSigner, IDisposable
         {
             claims["delegation_serial"] = c.DelegationSerial;
         }
+        if (c.BankReference is not null)
+        {
+            claims["resolved_by"] = "operator";
+            claims["bank_reference"] = c.BankReference;
+        }
         return _handler.CreateToken(new SecurityTokenDescriptor
         {
             Claims = claims,

@@ -249,6 +249,36 @@ async def test_long_approval_wait_renews_and_reissues_the_payment_certificate():
     assert s["payment"]["status"] == "accepted"
 
 
+async def test_late_messages_get_a_new_notify_only_certificate():
+    w = World()
+    w.gateway.mail = [bescom_mail("2,450.00")]
+    await w.d.handle(inbound("please pay my BESCOM bill"))
+    s = await w.state()
+    await w.d.handle(approval_decided(w.gateway.approvals[f"{RUN}:approval"], RUN, "approved", s["intent_hash"]))
+    payment = {**(await w.state())["payment"], "intent_hash": s["intent_hash"]}
+    for hours, status in ((3, "unresolved"), (30, "settled")):  # the run certificate lives 30 minutes
+        w.clock.t += hours * 3600
+        await w.d.handle(payment_status(payment, RUN, status, f"evt_{status}"))
+        cert = w.trust.runs[-1]
+        assert cert["scopes"] == ["notify:send"] and cert["max"] is None and cert["run_id"] == RUN
+        assert w.gateway.headers[-1] == ("notify", cert["header"])
+    assert len(w.trust.runs) == 3 and "renew" not in [op for op, _ in w.trust.calls]
+    assert w.trust.revoked == [RUN]
+
+
+async def test_late_message_survives_a_trust_outage_without_a_new_certificate():
+    w = World()
+    w.gateway.mail = [bescom_mail("2,450.00")]
+    await w.d.handle(inbound("please pay my BESCOM bill"))
+    s = await w.state()
+    await w.d.handle(approval_decided(w.gateway.approvals[f"{RUN}:approval"], RUN, "approved", s["intent_hash"]))
+    payment = {**(await w.state())["payment"], "intent_hash": s["intent_hash"]}
+    w.clock.t += 3 * 3600
+    w.trust.fail = Transient("connection refused")
+    assert await w.d.handle(payment_status(payment, RUN, "unresolved", "evt_u")) == "resumed"
+    assert w.gateway.headers[-1] == ("notify", "hdr-run-1")  # the gateway decides, and a refusal is counted
+
+
 async def test_short_wait_reuses_the_payment_certificate():
     w = World()
     w.gateway.mail = [bescom_mail("2,450.00")]

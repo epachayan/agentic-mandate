@@ -35,7 +35,7 @@ internal static class EvidenceEndpoints
                 EvidenceStatus.Ready => Results.Json(Bundle(export)),
                 EvidenceStatus.NotFound => ProblemResults.Problem(404, "not_found", "payment not found", null),
                 EvidenceStatus.Unavailable => ProblemResults.Problem(409, "evidence_unavailable",
-                    "evidence exists once the payment is terminal and was made with a delegation", null),
+                    "evidence exists once the payment is final or unresolved and was made with a delegation", null),
                 EvidenceStatus.TrustAuthorityUnconfigured => ProblemResults.Problem(503, "trust_authority_unconfigured",
                     "no trust authority to fetch the audit proof from", null),
                 _ => ProblemResults.Problem(502, "audit_proof_unavailable", export.Detail ?? "audit proof unavailable", null),

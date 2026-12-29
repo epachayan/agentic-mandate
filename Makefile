@@ -62,7 +62,7 @@ demo:
 
 contracts: delegation-vectors
 	$(PYTHON) contracts/tools/validate_samples.py gateway-message_received gateway-approval_decided \
-	  bank-payment_accepted bank-payment_settled bank-payment_rejected trust-trust_revoked
+	  bank-payment_accepted bank-payment_settled bank-payment_unresolved bank-payment_rejected trust-trust_revoked
 	$(PYTHON) contracts/tools/validate_trust_samples.py
 	$(PYTHON) contracts/tools/gen_merkle_vectors.py --check
 

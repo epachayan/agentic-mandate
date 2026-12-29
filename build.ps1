@@ -65,7 +65,7 @@ try {
         # Gateway tests must run first: the bank verifies the assertions they emit.
         Invoke-Checked dotnet @('run', '-c', 'Release', '--project', 'services/bank-agent-cs/tests/Mandate.Bank.Tests')
         Invoke-Checked $python @('-m', 'pytest', '-q', 'services/orchestrator-py/tests')
-        Invoke-Checked $python @('contracts/tools/validate_samples.py', 'gateway-message_received', 'gateway-approval_decided', 'bank-payment_accepted', 'bank-payment_settled', 'bank-payment_rejected')
+        Invoke-Checked $python @('contracts/tools/validate_samples.py', 'gateway-message_received', 'gateway-approval_decided', 'bank-payment_accepted', 'bank-payment_settled', 'bank-payment_unresolved', 'bank-payment_rejected')
     }
     if ($RenderKubernetes) {
         $manifest = & kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production

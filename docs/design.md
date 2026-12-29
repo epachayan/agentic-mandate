@@ -320,6 +320,7 @@ sequenceDiagram
   participant X as Bank VRP API
   participant N as NATS
   W->>DB: claim due payments (FOR UPDATE SKIP LOCKED, lease 2 min)
+  W->>DB: record the send (first_sent_at, version check); stop if the lease was lost
   W->>X: POST /domestic-vrps (x-idempotency-key = payment id, x-jws-signature)
   alt Settled
     X-->>W: AcceptedSettlementCompleted
@@ -329,11 +330,12 @@ sequenceDiagram
     W->>DB: status submitted, poll again in 10 s
     W->>X: GET /domestic-vrps/{id}
   else Rejected
-    X-->>W: 4xx or Rejected
+    X-->>W: Rejected, or 4xx to the first send
     W->>DB: status rejected + receipt
-  else timeout or 5xx after send
+  else timeout, 408 or 5xx after send
     W->>DB: status submitted, reason outcome_unknown, backoff
-    W->>X: resubmit later with the SAME idempotency key
+    W->>X: resubmit later with the SAME idempotency key, at most 23 h after the first send
+    W->>DB: still no answer: status unresolved + interim receipt (ADR D35)
   end
   W->>N: payment.status_changed (relay)
 ```
@@ -516,6 +518,9 @@ stateDiagram-v2
   submit_payment --> reply: denied
   await_settlement --> await_settlement: still submitted
   await_settlement --> notify_result: settled / failed / rejected
+  submit_payment --> notify_unresolved: unresolved
+  await_settlement --> notify_unresolved: unresolved
+  notify_unresolved --> await_settlement: user told, still waiting
   notify_result --> [*]
   reply --> [*]
   note right of await_approval
@@ -661,23 +666,28 @@ stateDiagram-v2
   accepted --> submitted: bank says Pending<br/>or outcome unknown
   accepted --> settled: bank settled immediately
   accepted --> rejected: bank refused (4xx / Rejected)
-  accepted --> failed: transient errors exhausted (8)<br/>or registry entry removed
+  accepted --> failed: never sent, and transient errors exhausted (8)<br/>or registry entry removed
+  accepted --> unresolved: may have been sent, no answer
   submitted --> settled: poll / resubmit says settled
   submitted --> rejected: bank refused
-  submitted --> failed: unknown-outcome attempts exhausted (40)
+  submitted --> unresolved: attempts exhausted (40), 23 h passed,<br/>or no poll answered for 6 h
+  unresolved --> settled: poll, or operator records the bank's answer
+  unresolved --> rejected: poll, or operator records the bank's answer
+  unresolved --> failed: operator records that the bank has no such payment
   settled --> [*]
   rejected --> [*]
   failed --> [*]
   note right of accepted
-    Spend counts while accepted, submitted or settled.
+    Spend counts while accepted, submitted, unresolved or settled.
     Rejected or failed releases it automatically.
   end note
 ```
 
 `Payment.TransitionTo` rejects any other transition; `PostgresStore.UpdateAsync` applies it with
 optimistic concurrency (`WHERE version = @expected`). Every terminal transition gets a signed
-receipt in the same update, and a database CHECK requires a receipt exactly when the status is
-terminal.
+receipt in the same update, and so does `unresolved` (an interim one); a database CHECK requires a
+receipt exactly in those states, and another refuses `failed` for a payment that may have been sent
+unless an operator recorded the bank's answer (ADR D35).
 
 | Parameter | Value |
 |---|---|
@@ -902,7 +912,11 @@ erDiagram
     text reason
     integer attempts
     timestamptz next_attempt_at
-    text receipt "required iff terminal"
+    text receipt "required iff terminal or unresolved"
+    timestamptz first_sent_at "may have reached the bank"
+    text resolved_by
+    text bank_reference
+    text resolution_key
     bigint version
   }
   idempotency_keys {
@@ -921,7 +935,8 @@ erDiagram
   payments ||--|| idempotency_keys : "payment_id"
 ```
 
-Partial indexes: `payments_due (next_attempt_at) WHERE status IN ('accepted','submitted')`,
+Partial indexes: `payments_due (next_attempt_at) WHERE status IN ('accepted','submitted')`
+or unresolved with a bank payment id,
 `payments_spend (subject, mandate_id, created_at)` for limit checks, `payments_payee` for
 prior-payment counts, `outbox_unpublished (id) WHERE published_at IS NULL`.
 
@@ -945,7 +960,9 @@ prior-payment counts, `outbox_unpublished (id) WHERE published_at IS NULL`.
 | Concurrent payments against one limit | bank-agent | mandate row lock + re-check in TX | `Postgres_period_limit_holds_under_concurrency` |
 | Bank timeout or 5xx after send | bank-agent | `outcome_unknown`, resubmit with the same key | `Unknown_outcome_resubmits_with_same_key`; e2e recovery from 4 consecutive 500s |
 | Bank response cannot be parsed after send | bank-agent | treat as `outcome_unknown`; count the attempt and resubmit with the same key | `Non_string_payment_id_is_outcome_unknown`, `Unparseable_created_body_is_outcome_unknown` |
-| Unexpected settlement exception | bank-agent | count it, retry with backoff, and stop automatic retries at the configured cap | `Unexpected_exception_counts_an_attempt` |
+| Unexpected settlement exception | bank-agent | count it, retry with backoff; at the cap `failed` if nothing was sent, otherwise `unresolved` | `Unexpected_exception_counts_an_attempt`, `Repeated_internal_errors_after_a_send_are_unresolved` |
+| Bank never answers | bank-agent | `unresolved` with an interim receipt; the user is told the outcome is not known; an operator records the bank's answer | `A_bank_that_loses_every_reply_never_yields_failed`, `Operator_records_settled_or_rejected_once` |
+| Worker crashes after sending, or is down past the bank's idempotency window | bank-agent | the send was recorded first, so it is never failed, and nothing is sent after 23 h | `A_crash_after_sending_is_remembered`, `Nothing_is_sent_after_the_resubmission_window` |
 | Two workers claim one payment | bank-agent | `SKIP LOCKED` lease + version check | `Concurrent_workers_process_once` |
 | User revokes Google or realm access | gateway / orchestrator | `invalid_grant` → not connected / not linked; user asked to reconnect | `TestRevokedGrantMeansNotConnected`, `test_revoked_refresh_token_means_not_linked` |
 | SVID rotation | all | go-spiffe streams updates; file mode reloads on mtime (10 s) | `spiffetls`, `SvidFiles` |

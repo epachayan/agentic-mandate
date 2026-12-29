@@ -3,7 +3,7 @@
 C# / ASP.NET Core service that sits beside the money. It owns the payee and mandate registry,
 evaluates every payment against OPA policy (fail closed), verifies gateway-signed approval
 assertions, executes payments through the bank's Open Banking VRP API, tracks them to settlement,
-and signs a receipt for every terminal outcome.
+and signs a receipt for every final outcome, and an interim one while an outcome is unresolved.
 
 It pays only **registered payees**, within the **mandate's limits**, and above the auto-approve
 threshold only with an approval bound to the exact intent hash. It has no path to the user except
@@ -12,7 +12,9 @@ through events.
 When a payment is accepted, its creditor and VRP initiation are stored as an immutable settlement
 snapshot. The first send still requires an active payee and authorised, unexpired mandate. If the
 bank outcome is unknown, every retry uses the snapshot and original idempotency key rather than
-mutable registry data. Legacy rows without a snapshot retain registry lookup and need manual
+mutable registry data, for at most 23 hours after the first send. A payment that may have reached
+the bank is never marked failed without the bank's word: it becomes `unresolved` until a poll or an
+operator (`POST /v1/payments/{id}/reconciliation`) supplies the answer (ADR D35). Legacy rows without a snapshot retain registry lookup and need manual
 reconciliation if that data is missing.
 
 ## Build and test

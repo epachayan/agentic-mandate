@@ -280,6 +280,7 @@ public static class BankApp
         s.AddSingleton<PaymentService>();
         s.AddSingleton(new SettlementOptions());
         s.AddSingleton<SettlementProcessor>();
+        s.AddSingleton<ReconciliationService>();
         s.AddSingleton<OutboxRelay>();
         s.AddHostedService<SettlementWorker>();
         s.AddHostedService<OutboxWorker>();

@@ -10,6 +10,9 @@ The first form checks an evidence bundle (version 1 or 2). The second checks tha
 authority's audit log behind a newer signed tree head extends the one behind an older head
 (GET /v1/audit/consistency): that is how a monitor detects a rewritten log.
 
+A bundle can verify although nobody knows yet whether the money moved (receipt status "unresolved",
+ADR D35); that is printed as a `note`, never as paid or unpaid.
+
 Exit 0 only if every check passes; otherwise each failure is printed as `FAIL <type>: <detail>`.
 Python standard library plus `cryptography`. The certificate rules are the repository's reference
 verifier (contracts/tools/delegation_ref.py), the same code the golden vectors are checked with.
@@ -49,6 +52,7 @@ ENTRY_FIELDS = ("seq", "at", "action", "outcome", "workload", "client_id", "sub"
 class Report:
     failures: list[tuple[str, str]] = field(default_factory=list)
     passed: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # what the evidence leaves open; not a failure
 
     def fail(self, kind: str, detail: str) -> None:
         self.failures.append((kind, detail))
@@ -300,9 +304,14 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
             raise JWSError(f"iss {receipt.get('iss')!r}")
         if receipt.get("jti") != b["payment_id"]:
             raise JWSError("jti is not the payment id")
-        if receipt.get("status") not in ("settled", "failed", "rejected"):
+        if receipt.get("status") not in ("settled", "failed", "rejected", "unresolved"):
             raise JWSError(f"status {receipt.get('status')!r}")
+        check_resolution(receipt)
         rep.ok(f"receipt signed by the bank agent: {receipt['status']}")
+        if receipt["status"] == "unresolved":
+            rep.notes.append("payment outcome not determined: the bank has not confirmed whether the money moved; ask for the final receipt")
+        elif "resolved_by" in receipt:
+            rep.notes.append(f"the outcome is an operator's record of the bank's answer (bank reference {receipt['bank_reference']!r}), not the bank's own message")
     except JWSError as e:
         rep.fail("receipt_invalid", str(e))
         receipt = {}
@@ -399,6 +408,17 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
     return rep
 
 
+def check_resolution(receipt: dict) -> None:
+    """resolved_by and bank_reference (tokens.md section 3) come together, and only on a final outcome."""
+    if "resolved_by" not in receipt and "bank_reference" not in receipt:
+        return
+    ref = receipt.get("bank_reference")
+    if receipt.get("resolved_by") != "operator" or not isinstance(ref, str) or not ref:
+        raise JWSError("resolved_by and bank_reference do not agree")
+    if receipt.get("status") == "unresolved":
+        raise JWSError("an unresolved payment cannot have been resolved")
+
+
 def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep: Report) -> None:
     """Version 2 (ADR D26): the segment's last entry is proven included in a signed tree head, and
     the segment runs past accepted_at + PROOF_MARGIN (or to the head), so nothing logged at or before
@@ -469,6 +489,8 @@ def revoked_serials(entries: list[dict], serials: list[str], claims: dict, at: i
 def _print(rep: Report, success: str) -> int:
     for what in rep.passed:
         print(f"ok   {what}")
+    for what in rep.notes:
+        print(f"note {what}")
     for kind, detail in rep.failures:
         print(f"FAIL {kind}: {detail}")
     if rep.failures:
