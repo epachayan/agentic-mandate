@@ -63,6 +63,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 | [docs/design.md](docs/design.md) | **The full HLD + LLD**: context, containers, trust boundaries, every flow, per-service internals, state machines, data models, failure handling, deployment, observability (22 diagrams) |
 | [docs/architecture.md](docs/architecture.md) | One-page summary: services, sequence diagram, standards, reliability properties |
 | [docs/security.md](docs/security.md) | Threat model: each threat, its control, and the test that proves it |
+| [docs/owasp-agentic.md](docs/owasp-agentic.md) | OWASP agentic risks ASI01 to ASI10: tested controls, gaps and residual risks |
 | [docs/publication-readiness.md](docs/publication-readiness.md) | Public-release review: actual commands, results, mutation evidence, display limitations and outstanding checks |
 | [docs/decisions.md](docs/decisions.md) | Why it is built this way and what was traded away |
 | [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf)) |
