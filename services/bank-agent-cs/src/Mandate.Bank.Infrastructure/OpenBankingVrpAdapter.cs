@@ -86,7 +86,7 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         };
         req.Headers.Add("x-idempotency-key", i.IdempotencyKey);
         req.Headers.Add("x-jws-signature", DetachedSignature(payload));
-        return await SendAsync(req, sent: true, ct);
+        return await SendAsync(req, sent: true, ct, i.SendBefore);
     }
 
     public async Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct)
@@ -95,7 +95,7 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         return await SendAsync(req, sent: false, ct);
     }
 
-    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, CancellationToken ct)
+    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, CancellationToken ct, DateTimeOffset? sendBefore = null)
     {
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
         req.Headers.Add("x-fapi-interaction-id", Guid.NewGuid().ToString());
@@ -104,6 +104,11 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
             req.Headers.Add("x-fapi-financial-id", options.FinancialId);
         }
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        // Last, because the token above can take any time: this request has provably not been sent.
+        if (clock.GetUtcNow() >= sendBefore)
+        {
+            throw new BankTransientException("too late to send with this idempotency key");
+        }
         HttpResponseMessage resp;
         try
         {
@@ -142,16 +147,22 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                 case HttpStatusCode.Unauthorized:
                     _token = null; // expired or revoked; next attempt fetches a new one
                     throw new BankTransientException("access token rejected");
-                case HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable:
-                    throw new BankTransientException($"bank throttled ({(int)resp.StatusCode})");
-                case >= HttpStatusCode.InternalServerError:
-                    // Open Banking: a 5xx may or may not have been processed.
+                case HttpStatusCode.TooManyRequests:
+                    throw new BankTransientException("bank throttled (429)");
+                case HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError or < HttpStatusCode.BadRequest:
+                    // May or may not have been processed. A 503 counts too: a proxy can send it after the
+                    // bank acted (ADR D35).
                     if (sent)
                     {
                         throw new BankOutcomeUnknownException($"bank error {(int)resp.StatusCode}");
                     }
                     throw new BankTransientException($"bank error {(int)resp.StatusCode}");
                 default:
+                    if (!sent)
+                    {
+                        // A refused status query says nothing about the payment.
+                        throw new BankTransientException($"status query refused ({(int)resp.StatusCode})");
+                    }
                     string? code;
                     try
                     {
@@ -159,15 +170,11 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
                     {
-                        if (sent)
-                        {
-                            throw new BankOutcomeUnknownException("bank rejection response could not be parsed after submission", ex);
-                        }
-                        throw new BankTransientException("bank rejection response could not be parsed", ex);
+                        throw new BankOutcomeUnknownException("bank rejection response could not be parsed after submission", ex);
                     }
                     code ??= $"http_{(int)resp.StatusCode}";
                     log.LogWarning("bank rejected request: {Status} {Code}", (int)resp.StatusCode, code);
-                    return new BankResult(BankOutcome.Rejected, null, code);
+                    return new BankResult(BankOutcome.Rejected, null, code) { RequestRefused = true };
             }
         }
     }

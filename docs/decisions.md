@@ -398,15 +398,15 @@ bundling the full public-suffix list (it says where registrations happen, not wh
 `bescom.xyz` would still pass), and disabling sender-based auto-payment outright (owner's choice
 to keep it for the default suffixes).
 
-## Payment outcomes (D35, proposed)
+## Payment outcomes (D35)
 
-*D35 (proposed 2026-12-29, awaiting the owner; not implemented). A payment that may have reached the
+*D35 (fix, owner 2026-12-29). A payment that may have reached the
 bank is never recorded as failed or rejected without the bank's word.*
 
-**Problem.** The settlement worker signs a final receipt it cannot support in six cases, and can
+**Problem.** The settlement worker signed a final receipt it could not support in six cases, and could
 send a payment again in a seventh. Each was reproduced against the code at f52844e with a fake bank:
 
-| # | Case | Recorded today |
+| # | Case | Recorded before |
 |---|---|---|
 | 1 | every reply lost until `MaxUnknownOutcomeAttempts` (about 3 h) | failed, `outcome_unknown` |
 | 2 | seven lost replies, then one 503, 401 or token outage (the shared attempt counter meets the lower transient cap) | failed, `bank_unavailable` |
@@ -416,35 +416,39 @@ send a payment again in a seventh. Each was reproduced against the code at f5284
 | 6 | a status poll answered 403, 404 or 408 | rejected |
 | 7 | the worker is down past the bank's idempotency window (24 h for Open Banking) | the payment is sent again |
 
-The user is then told "No money left your account", the period reservation is released, and step 3 of
-the reconciliation runbook makes the worker send once more after the window. The worker also claims
-50 payments under a 2 minute lease with a 20 s bank timeout, so a slow batch can outlive its lease
-and two workers can send the same payment.
+The user was then told "No money left your account", the period reservation was released, and step 3
+of the reconciliation runbook made the worker send once more after the window. The worker also claims
+50 payments under a 2 minute lease with a 20 s bank timeout, so a slow batch could outlive its lease
+and two workers could send the same payment.
 
 **Decision.**
 
-1. *Record the send before sending.* A new column `first_sent_at` is saved, version-checked, with
-   the move to `submitted` before the first POST. A worker whose save fails does not send, which
-   also closes the expired-lease race. The marker is cleared only when that first attempt provably
+1. *Record the send before sending.* A new column `first_sent_at` is saved, version-checked, before
+   the first POST, and every later POST is preceded by a version-checked save too. The status itself
+   still changes only with the outcome, so events keep their order. A worker whose save fails does
+   not send, which also closes the expired-lease race. The marker is cleared only when that first attempt provably
    never left (no connection, no token) or the bank refused to process it (401, 429). Once an
    attempt was ambiguous it is never cleared.
 2. *Final states need proof.* With `first_sent_at` set, `failed` is reachable only through
-   reconciliation. `rejected` needs the bank's rejection of a first, unambiguous attempt, or a
+   reconciliation; the state machine and a database CHECK (`payments_failed_needs_proof`) both hold
+   this. `rejected` needs the bank's rejection of a first, unambiguous attempt, or a
    `Rejected` status for the payment itself. A 4xx on a resubmission or a status poll is not an
-   outcome, and neither is a 408. Registry checks apply only before the first send.
+   outcome, and neither is a 408. A 503 to a POST counts as ambiguous, because a proxy can send it
+   after the bank acted (question A, accepted). Registry checks apply only before the first send.
 3. *A new non-terminal state, `unresolved`.* A payment enters it when the attempts run out, when
-   unexpected errors repeat after a send, or when the resubmission deadline passes. It leaves only
+   unexpected errors repeat after a send, when the resubmission deadline passes, or when status
+   polls have had no answer for 6 h. It leaves only
    to settled, rejected or failed.
 4. *A resubmission deadline by time, not only by count.* No POST is made later than
-   `first_sent_at` + 23 h (the 24 h window less a margin; configurable downwards only). The check is
-   made immediately before the POST.
+   `first_sent_at` + 23 h (the 24 h window less a margin; configurable downwards only). The worker
+   checks it, and the adapter checks it again after it has a token, immediately before the POST.
 5. *Reconciliation.* With a bank payment id the worker keeps polling, slowly. Without one there is
    no automatic answer: Open Banking VRP v3.1.10 looks a payment up only by `DomesticVRPId`. An
    operator asks the bank and records the answer through `POST /v1/payments/{id}/reconciliation`,
    under the D27 rules (operator mTLS peer, operator client) with a new scope
    `payments:reconcile`, an Idempotency-Key, and a required bank reference. It accepts settled,
    rejected or not_found; not_found becomes `failed` and is refused until the 24 h window has
-   passed. It cannot create or send a payment. The runbook's SQL update is removed.
+   passed, or if the bank has acknowledged the payment with an id. It cannot create or send a payment. The runbook's SQL update is removed.
 6. *The reservation is held.* `unresolved` counts towards the period limit.
 7. *Receipts and evidence.* `unresolved` gets a signed interim receipt (`status: unresolved`), so
    evidence can be exported during a dispute; the final receipt replaces it. A receipt settled by an
@@ -454,16 +458,21 @@ and two workers can send the same payment.
    asked, do not pay this bill again. A second message gives the final result. "No money left your
    account" is sent only for a proven failed or rejected payment.
 9. *Late messages need a certificate.* A run certificate lives 30 minutes and an expired one cannot
-   be renewed, so the enforcing gateway would refuse these messages. The orchestrator gets a new run
-   certificate from a new row of the fixed scope table that grants `notify:send` only.
+   be renewed, so the enforcing gateway would refuse these messages. The orchestrator gets a new
+   certificate for the same run from the existing default row of the scope table, which grants
+   `notify:send` only. If the trust authority is down the message is refused and counted (D24).
 
 **Migration (0004, expand then contract).** Add the column, the status, the receipt rule and the
 index changes. Backfill `first_sent_at = created_at` for every non-terminal payment a worker has
 ever claimed (`version > 0`): it may have been sent. Consumers that read the status (orchestrator,
-event schema) are deployed before a bank that emits it.
+event schema) are deployed before a bank that emits it. Every old settlement worker must be stopped,
+with no request in flight, before 0004 runs, and must not be started again: an old replica does not
+record its sends. The CHECK protects only the rows the backfill marked; it cannot see an unrecorded
+send by an old replica that claims a payment later.
 
-**Existing tests that change.** `Unparseable_201_body_counts_attempts` asserts case 1 and will
-expect `unresolved`. `Error_mapping` changes only if question A below is accepted.
+**Existing tests that changed.** `Unparseable_201_body_counts_attempts` asserted case 1 and now
+expects `unresolved`. `Error_mapping` asserted that a 503 to a POST is transient and now expects an
+unknown outcome.
 
 **Rejected.** Raising the attempt cap (delays the false receipt, does not prevent it). Leaving the
 payment `submitted` for ever (hides it from the user and from operators). Treating a missing answer
@@ -475,12 +484,12 @@ meanwhile. The guarantee against paying twice rests on the bank honouring its id
 the window; Mandate cannot prove that alone. An operator can record a wrong answer: the receipt then
 names it as an operator's statement, not the bank's.
 
-**Open questions for the owner.**
-
-* A. Should a 503 to a payment POST count as ambiguous? A proxy can answer 503 after the bank acted.
-  Recommended: yes. Cost: a bank outage leaves payments `unresolved` instead of `failed`, and one
-  assertion in `Error_mapping` changes.
-* B. Is an interim receipt acceptable? Recommended: yes. Otherwise an unresolved payment has no
-  exportable evidence.
-* C. Is one operator enough to record `not_found`, or are two needed? Recommended: one for this
-  reference system, with the limit stated in docs/security.md.
+**Limits.** The hour between 23 h and 24 h has to cover the clock difference between replicas, the 20 s
+request timeout and any pause of the process between the last check and the send. Replicas need
+synchronised clocks. A process suspended for longer than the rest of that hour at exactly that point
+could still send late: no check on our side can prevent it, only the bank refusing old requests.
+Nothing stops the user from asking for the same bill again in a new message while the
+first payment is unresolved: that is a new run with its own approval (T6a), and only the message
+"do not pay this bill again" and the held reservation stand against it. The reservation counts in the
+period in which the payment was accepted, not in later ones. One operator is enough to
+record `not_found` (question C, accepted for this reference system).

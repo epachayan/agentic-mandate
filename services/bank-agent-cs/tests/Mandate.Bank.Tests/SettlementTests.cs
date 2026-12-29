@@ -153,7 +153,7 @@ public sealed class SettlementTests : IDisposable
             _clock.Now = current.NextAttemptAt;
         }
         var done = await Current(p);
-        Assert.True(done.Status == PaymentStatus.Failed && done.Reason == "outcome_unknown", "bounded parse failures");
+        Assert.True(done.Status == PaymentStatus.Unresolved && done.Reason == "outcome_unknown", "bounded parse failures; the bank may have paid (ADR D35)");
     }
 
     [Test]

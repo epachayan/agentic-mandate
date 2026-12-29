@@ -91,7 +91,7 @@ original request returns the existing payment.
 
 ## 3. Payment receipt (issued by the bank agent)
 
-JWS compact, `ES256`, attached to every terminal `payment.status_changed` event and returned by
+JWS compact, `ES256`, attached to every terminal or unresolved `payment.status_changed` event and returned by
 `GET /v1/payments/{id}`.
 
 ```
@@ -102,15 +102,22 @@ payload {
   "jti": "<payment id>",
   "iat": 1762500100,
   "intent_hash": "<canonical intent hash>",
-  "status": "settled" | "failed" | "rejected",
+  "status": "settled" | "failed" | "rejected" | "unresolved",
   "bank_payment_id": "<id from the bank, if any>",
   "end_to_end_id": "<end-to-end id sent to the bank>",
   "approval_jti": "<approval id, if approval was required>",
   "reason": "<machine reason code, if not settled>",
   "accepted_at": 1762500050,       // when the payment was accepted (contracts/evidence.md)
-  "delegation_serial": "<serial>"  // the payment certificate the bank verified, if a delegation was presented
+  "delegation_serial": "<serial>", // the payment certificate the bank verified, if a delegation was presented
+  "resolved_by": "operator",       // only when an operator recorded the bank's answer (ADR D35), with
+  "bank_reference": "<reference>"  // the bank's reference for that answer
 }
 ```
+
+`unresolved` is an interim receipt: the payment may have reached the bank and the bank has not said
+what happened. It proves neither payment nor non-payment, and a later receipt with the same `jti`
+and a final status replaces it. `failed` means the payment provably never reached the bank, or the
+bank confirmed it holds no such payment (`reason` `not_found_at_bank`).
 
 ## Keys
 

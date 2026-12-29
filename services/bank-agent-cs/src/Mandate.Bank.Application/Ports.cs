@@ -48,12 +48,13 @@ public interface IPaymentStore
 
     Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct);
 
-    /// <summary>Sum of accepted, submitted and settled amounts on the mandate since periodStart.</summary>
+    /// <summary>Sum of accepted, submitted, unresolved and settled amounts on the mandate since periodStart.</summary>
     Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct);
 
     Task<int> PriorSettledPaymentsAsync(string subject, string payeeId, CancellationToken ct);
 
-    /// <summary>Leases due, non-terminal payments (SKIP LOCKED) by pushing next_attempt_at out by lease.</summary>
+    /// <summary>Leases due, non-terminal payments (SKIP LOCKED) by pushing next_attempt_at out by lease. An
+    /// unresolved payment is due only when it has a bank payment id to poll.</summary>
     Task<IReadOnlyList<Payment>> ClaimDueAsync(int limit, TimeSpan lease, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>Optimistic update; false if the version moved. Enqueues evt in the same transaction.</summary>
@@ -101,6 +102,18 @@ public sealed record ReceiptClaims(
 
     /// <summary>The payment certificate the bank verified, when a delegation was presented.</summary>
     public string? DelegationSerial { get; init; }
+
+    /// <summary>Set when an operator recorded the bank's answer (ADR D35), with the bank's reference.</summary>
+    public string? BankReference { get; init; }
+
+    /// <summary>The claims for a payment in a state that carries a receipt.</summary>
+    public static ReceiptClaims For(Payment p, DateTimeOffset now) => new(p.Subject, p.Id, p.IntentHash, p.Status.Wire(), p.BankPaymentId,
+        p.EndToEndId, p.ApprovalJti, p.Status == PaymentStatus.Settled ? null : p.Reason, now)
+    {
+        AcceptedAt = p.CreatedAt,
+        DelegationSerial = p.DelegationSerial,
+        BankReference = p.ResolvedBy is null ? null : p.BankReference,
+    };
 }
 
 /// <summary>The verified delegation of an accepted payment, kept as dispute evidence.</summary>
@@ -114,6 +127,10 @@ public interface IReceiptSigner
 public sealed record BankInstruction(
     string IdempotencyKey, CreditorSnapshot Creditor, string InitiationJson, PaymentIntent Intent, string EndToEndId)
 {
+    /// <summary>The adapter must not start the request at or after this time: the bank may have forgotten
+    /// the idempotency key by the time it arrives (ADR D35). Checked last, after any wait for a token.</summary>
+    public DateTimeOffset SendBefore { get; init; } = DateTimeOffset.MaxValue;
+
     /// <summary>Builds an instruction from live registry data for legacy callers.</summary>
     public BankInstruction(string idempotencyKey, MandateConsent mandate, Payee payee, PaymentIntent intent, string endToEndId)
         : this(idempotencyKey, new CreditorSnapshot(payee.SchemeName, payee.Identification, payee.DisplayName),
@@ -129,9 +146,14 @@ public enum BankOutcome
     Rejected,
 }
 
-public sealed record BankResult(BankOutcome Outcome, string? BankPaymentId, string? Reason);
+public sealed record BankResult(BankOutcome Outcome, string? BankPaymentId, string? Reason)
+{
+    /// <summary>The bank refused the request (a 4xx) instead of reporting a rejected payment. After an
+    /// earlier attempt that may have been processed, this says nothing about that attempt.</summary>
+    public bool RequestRefused { get; init; }
+}
 
-/// <summary>Nothing reached the bank, or the bank said "try again". Safe to retry.</summary>
+/// <summary>This request was not processed: it never left, or the bank said "try again".</summary>
 public sealed class BankTransientException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>The request may have reached the bank (timeout after send). Retry with the same idempotency key.</summary>
