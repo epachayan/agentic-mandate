@@ -17,7 +17,7 @@ new rule, docs and contracts in the same commit. Sources are public material onl
 | Task | Item | Why | Done when |
 |---|---|---|---|
 | 1 | An unknown bank outcome is never recorded as failed (ADR first) | the settlement worker signs `failed` or `rejected` for payments the bank may have taken, and can resubmit after the bank's idempotency window | a bank that accepts the payment but loses every reply never yields `failed`; reconciliation moves it to settled or rejected, or to failed only when the bank confirms no payment exists; removing the rule fails a test; no path can pay twice; receipt, events, evidence contract, mandate-verify, user message and runbook agree |
-| 2 | Record what decided each payment: policy hash, decision input hash and result, and the model and prompt version of the extraction | a dispute can show who authorised a payment, but not which policy or extraction led to it | the values are bound into the tamper-evident evidence; mandate-verify reports a changed or missing value; old bundle versions still verify; model output still never influences policy (invariant 1) |
+| 2 | Record what decided each payment: policy hash, decision input hash and result, and the model and prompt version of the extraction (ADR D36) | a dispute can show who authorised a payment, but not which policy or extraction led to it | evidence version 3 binds the values; mandate-verify reports a changed or missing value; old bundle versions still verify; model output still never influences policy (invariant 1); implementation waits for D35 to merge |
 | 3 | OWASP agentic mapping, ASI01 to ASI10 (`docs/owasp-agentic.md`) | an outside reader can see which agentic risks are controlled and which are not | the list is checked against the official OWASP source; each risk names its control and an existing test, or says "not covered"; no compliance claim |
 
 ### Next
@@ -43,7 +43,7 @@ These were kept out of the structural refactor (ADR D29) so that it stayed a pur
 
 | Item | Why | Done when |
 |---|---|---|
-| C2SP signed-note checkpoints for the audit log | interoperate with transparency-log tooling and witnesses instead of a project-specific JWS checkpoint | the trust authority serves C2SP checkpoints; `tools/mandate-verify` and the bank verify them; contracts/evidence.md has a version 3 |
+| C2SP signed-note checkpoints for the audit log | interoperate with transparency-log tooling and witnesses instead of a project-specific JWS checkpoint | the trust authority serves C2SP checkpoints; `tools/mandate-verify` and the bank verify them; contracts/evidence.md has a version 4 (version 3 is reserved for task 2 decision evidence) |
 | RFC 8785 (JCS) hashing of audit entries | the entry hash should not depend on one implementation's JSON encoding | entry hashes use JCS; Merkle vectors regenerated; an ADR records the migration of existing logs |
 | Token-based delegation as an alternative header | many deployments carry delegation in OAuth tokens (RFC 8693 actor claims) rather than X.509 | a decision record compares the two; if adopted, golden vectors for both and the differential test covers both |
 
