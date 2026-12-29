@@ -4,7 +4,7 @@ PYTHON ?= python3
 # Go builds each module on its own go.mod/go.sum (as CI and the Docker images do); go.work is for editors.
 export GOWORK := off
 
-.PHONY: lint audit test policy libs-go gateway trust bank orchestrator contracts delegation-vectors delegation-diff mandate-verify audit-monitor e2e demo k8s vectors
+.PHONY: lint audit test policy libs-go gateway trust bank orchestrator contracts delegation-vectors delegation-diff mandate-verify audit-monitor alerts e2e demo k8s vectors
 
 test: policy libs-go gateway trust bank orchestrator contracts delegation-diff mandate-verify audit-monitor
 
@@ -57,6 +57,11 @@ mandate-verify:
 
 audit-monitor:
 	$(PYTHON) -m unittest discover -s tools/audit-monitor
+
+# Alert rules, tested with promtool. PROMTOOL=promtool uses a local one instead of the container.
+PROMTOOL ?= docker run --rm -v "$(CURDIR)/deploy/k8s/alerts:/a" -w /a --entrypoint promtool prom/prometheus:v3.5.0
+alerts:
+	cd deploy/k8s/alerts && sed '1,/^spec:/d; s/^  //' audit-monitor.yaml > .rules.yaml && $(PROMTOOL) test rules audit-monitor.test.yaml
 
 # Rogue-agent containment demo (docs/demo.md): fresh stack, the bill is paid, then the attack.
 demo:

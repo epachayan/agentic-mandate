@@ -27,7 +27,7 @@
 | Observe mode still on | `mode=observe` series present in production | finish the rollout (below) |
 | Replies refused by the gateway | `mandate_orchestrator_replies_refused_total` increases | users are getting no reply (ADR D24): `delegation_missing` usually means the trust authority is down or unreachable from the orchestrator; `delegation_revoked` a revoked run or a kill switch. Restore the trust authority; the affected users can be told through support, since the system cannot message them without a delegation |
 | Audit log check failed | `AuditLogCheckFailed`: an `audit-monitor` job failed (`deploy/k8s/alerts/audit-monitor.yaml`) | read the job's log line. `not_checked`: nothing could be verified; fix the cause it names. `tampering_suspected`: treat as trust authority compromise or database tampering: stop issuance (scale the trust authority to zero), preserve the database, investigate (T22) |
-| Audit log not checked | `AuditLogNotChecked`: no successful check for an hour | the monitor is stopped, not initialised or cannot reach the trust authority; a rewrite would go unnoticed until it runs again |
+| Audit log not checked | `AuditLogNotChecked`: no successful check for an hour; fires after about 70 minutes | the monitor is stopped, not initialised or cannot reach the trust authority; a rewrite would go unnoticed until it runs again |
 
 ## Runbooks
 
@@ -122,12 +122,18 @@ the new key and drop the old one after an hour.
    `kubectl -n mandate create configmap audit-monitor-trust-keys --from-file=trust-jwks.json`.
 2. Store the first head: `kubectl -n mandate create job --from=cronjob/audit-monitor-init audit-monitor-first`.
    Keep the `tree_size` and `root_hash` it prints somewhere outside the cluster.
-3. Apply the alerts: `kubectl apply -n mandate -f deploy/k8s/alerts/audit-monitor.yaml`.
+   Do not start it while a check is running: they share the state volume.
+3. Apply the alerts: `kubectl apply -n mandate -f deploy/k8s/alerts/audit-monitor.yaml`. They need the
+   Prometheus Operator and kube-state-metrics. Confirm that Prometheus loaded both rules (some
+   installations select rules by label) and that a critical alert reaches someone.
 
 *When a check fails:* the heads and the proof are kept in `failures/` on the `audit-monitor-state`
 volume; copy them out first. To repeat the check by hand:
 `python tools/mandate-verify/mandate_verify.py consistency old.jws new.jws proof.json --trust-jwks trust-jwks.json`.
 Never delete the stored head to clear the alert: `state_missing` means that someone already did.
+`state_invalid` means that `head.jws` and `heads.log` disagree or were altered: compare both with the
+head you kept outside the cluster. A disk that lost part of a write can also cause it.
+`AuditLogCheckFailed` stays on while the failed job exists; delete the job once the cause is resolved.
 `checkpoint_stale` can also be a clock that is wrong by more than 5 minutes.
 
 *Rotating the signing key:* add the new public key to the ConfigMap before the trust authority uses it,
