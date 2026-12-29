@@ -1,13 +1,13 @@
 # Draft: RFC 8693 actor claims and X.509 delegation
 
-Read on 2026-12-29 against `work/mandate-tasks` at `8951e74`. This is a comparison,
+Read on 2026-12-29 against `work/mandate-tasks` at `94220a7`. This is a comparison,
 not an accepted ADR or an implementation plan. Recommendation: retain the current
 X.509 delegation for now, alongside the existing OAuth token exchange.
 
 The official source is [RFC 8693, OAuth 2.0 Token Exchange, January
 2020](https://www.rfc-editor.org/rfc/rfc8693.html), read on that date. Repository
-references below describe the integration baseline. Task 1 and the monitor remain
-on separate branches; D36 is accepted design awaiting implementation.
+references below describe the integration baseline, including merged task 1 and
+the audit log monitor. D36 is accepted design awaiting implementation.
 
 ## Two layers already exist
 
