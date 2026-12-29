@@ -81,8 +81,8 @@ class Bank:
         return body
 
     async def submit(self, token: str, idem: str, client_reference: str, intent: dict, assertion: str | None,
-                     delegation: str | None = None) -> tuple[int, dict]:
-        req: dict[str, Any] = {"intent": intent, "client_reference": client_reference}
+                     extraction_claim: dict, delegation: str | None = None) -> tuple[int, dict]:
+        req: dict[str, Any] = {"intent": intent, "client_reference": client_reference, "extraction_claim": extraction_claim}
         if assertion:
             req["approval_assertion"] = assertion
         return await self._http.request("POST", "/v1/payments", token=token, ok=(200, 202), headers=_headers(delegation, {"Idempotency-Key": idem}), json=req)

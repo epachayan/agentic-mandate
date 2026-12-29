@@ -144,9 +144,9 @@ class HeaderBank(FakeBank):
         self.headers.append(("evaluate", delegation))
         return await super().evaluate(token, intent, assertion)
 
-    async def submit(self, token, idem, client_reference, intent, assertion, delegation=None):
+    async def submit(self, token, idem, client_reference, intent, assertion, extraction_claim, delegation=None):
         self.headers.append(("submit", delegation))
-        return await super().submit(token, idem, client_reference, intent, assertion)
+        return await super().submit(token, idem, client_reference, intent, assertion, extraction_claim)
 
 
 class World:

@@ -25,6 +25,6 @@ see the repository README and `docs/` for the full system setup and integration 
 | `events/` | JetStream consumers and the event dispatcher (start or resume a run) |
 | `clients/` | `ServiceClient` (SPIFFE mTLS, retries) and the typed `Gateway`, `Bank` and `TrustAuthority` clients |
 | `security/` | token exchange, account linking, the credential keyring |
-| `llm.py` | the `Brain` protocol and its LangChain + Anthropic implementation (extraction only; it never decides) |
+| `llm.py` | the `Brain` protocol and its LangChain + Anthropic implementation (extraction only; it never decides); `prompt_descriptor.json` is the archived prompt it hashes: after a deliberate prompt change run `python -m tests.write_prompt_descriptor` (ADR D36) |
 
 Checks: `ruff check .` and `mypy` (both run in CI) and `pytest -q`.
