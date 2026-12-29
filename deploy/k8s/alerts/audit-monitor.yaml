@@ -1,0 +1,25 @@
+# Alerts for the audit log monitor (ADR D37). Needs the Prometheus Operator CRDs and kube-state-metrics,
+# so it is applied on its own: kubectl apply -n mandate -f deploy/k8s/alerts/audit-monitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: audit-monitor
+spec:
+  groups:
+    - name: audit-monitor
+      rules:
+        - alert: AuditLogCheckFailed
+          expr: kube_job_status_failed{namespace="mandate", job_name=~"audit-monitor-[0-9]+"} > 0
+          labels: { severity: critical }
+          annotations:
+            summary: The audit log check failed
+            description: Read the job's log line. "tampering_suspected" means treat it as trust authority compromise (docs/operations.md).
+        - alert: AuditLogNotChecked
+          expr: >-
+            (time() - kube_cronjob_status_last_successful_time{namespace="mandate", cronjob="audit-monitor"} > 3600)
+            or absent(kube_cronjob_status_last_successful_time{namespace="mandate", cronjob="audit-monitor"})
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: The audit log has not been checked successfully for an hour
+            description: The monitor is not running, not initialised or cannot reach the trust authority. A rewrite would go unnoticed.

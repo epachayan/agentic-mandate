@@ -34,11 +34,13 @@ SCOPES = {  # client scope -> audience it unlocks
     "delegations:revoke": "trust-authority",
     "delegations:revoke_any": "trust-authority",
     "evidence:read": "bank-agent",
+    "payments:reconcile": "bank-agent",
 }
-# Scopes only the operator client holds: the kill switch (ADR D17) and dispute evidence (ADR D27).
-OPERATOR_ONLY = {"delegations:revoke_any", "evidence:read"}
+# Scopes only the operator client holds: the kill switch (ADR D17), dispute evidence (ADR D27)
+# and recording the bank's answer about an unresolved payment (ADR D35).
+OPERATOR_ONLY = {"delegations:revoke_any", "evidence:read", "payments:reconcile"}
 AGENT_SCOPES = [s for s in SCOPES if s not in OPERATOR_ONLY]
-OPERATOR_SCOPES = ["delegations:revoke", "delegations:revoke_any", "evidence:read"]
+OPERATOR_SCOPES = ["delegations:revoke", "delegations:revoke_any", "evidence:read", "payments:reconcile"]
 
 
 class Admin:
@@ -172,8 +174,8 @@ def main() -> int:
             a.put(f"/{REALM}/clients/{cid}/optional-client-scopes/{by_name[name]}", {})
     _ = (phone, scope_ids, self_aud)
 
-    # Operator client (kill switch, dispute evidence): client credentials only, holds
-    # delegations:revoke, delegations:revoke_any and evidence:read; the trust authority and the bank
+    # Operator client (kill switch, dispute evidence, reconciliation): client credentials only, holds
+    # delegations:revoke, delegations:revoke_any, evidence:read and payments:reconcile; the trust authority and the bank
     # agent also require the operator SPIFFE ID.
     if args.operator_jwks_url or args.operator_secret:
         op = {"enabled": True, "publicClient": False, "protocol": "openid-connect", "standardFlowEnabled": False,

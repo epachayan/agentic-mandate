@@ -16,9 +16,9 @@ from ..security.tokens import NotLinked
 from . import delegation as dlg
 from . import rules
 from .delegation import TrustFailure
-from .messages import TRUST_DOWN
+from .messages import TRUST_DOWN, outcome_unknown
 from .notifications import send_notification
-from .state import TERMINAL, Deps, RunState
+from .state import TERMINAL, UNRESOLVED, Deps, RunState
 
 log = structlog.get_logger()
 
@@ -152,6 +152,17 @@ async def await_approval(state: RunState) -> Command:
     return Command(update={"approval": approval, "reply": msg, "outcome": decided["decision"]}, goto="reply")
 
 
+def _after_status(status: str) -> str:
+    """The node that handles a payment in this status."""
+    if status in TERMINAL:
+        return "notify_result"
+    return "notify_unresolved" if status == UNRESOLVED else "await_settlement"
+
+
+def _amount(state: RunState) -> str:
+    return rules.format_inr(state["intent"]["amount"]) if state["intent"]["currency"] == "INR" else state["intent"]["amount"]
+
+
 async def submit_payment(state: RunState, runtime: Runtime[Deps]) -> Command:
     d = runtime.context
     token = await d.tokens.user_token(state["subject"], "bank-agent", "payments:initiate")
@@ -174,7 +185,7 @@ async def submit_payment(state: RunState, runtime: Runtime[Deps]) -> Command:
     if p["intent_hash"] != state["intent_hash"]:
         raise RuntimeError("bank agent recorded a different intent hash")
     payment = {"payment_id": p["payment_id"], "status": p["status"], "receipt": p.get("receipt"), "reason": p.get("reason")}
-    return Command(update={"payment": payment, **deleg}, goto="notify_result" if p["status"] in TERMINAL else "await_settlement")
+    return Command(update={"payment": payment, **deleg}, goto=_after_status(p["status"]))
 
 
 async def await_settlement(state: RunState) -> Command:
@@ -182,23 +193,36 @@ async def await_settlement(state: RunState) -> Command:
     if evt.get("payment_id") != state["payment"]["payment_id"]:
         raise ValueError("payment event does not belong to this run")
     payment = {**state["payment"], "status": evt["status"], "receipt": evt.get("receipt"), "reason": evt.get("reason")}
-    return Command(update={"payment": payment}, goto="notify_result" if evt["status"] in TERMINAL else "await_settlement")
+    return Command(update={"payment": payment}, goto=_after_status(evt["status"]))
+
+
+async def notify_unresolved(state: RunState, runtime: Runtime[Deps]) -> Command:
+    """Tell the user the outcome is not known, once, and keep waiting for the bank's answer (ADR D35)."""
+    d = runtime.context
+    text = outcome_unknown(_amount(state), state["payee"]["display_name"])
+    deleg = await dlg.ensure_notice(state, d, "unresolved")
+    token = await d.tokens.user_token(state["subject"], "gateway", "notify:send")
+    await send_notification(d, token, f"{state['run_id']}:unresolved", text, ["whatsapp", "email"],
+                            f"Payment not confirmed yet: {state['payee']['display_name']}", dlg.run_header({**state, **deleg}))
+    return Command(update=deleg, goto="await_settlement")
 
 
 async def notify_result(state: RunState, runtime: Runtime[Deps]) -> dict:
     d = runtime.context
     p, payee = state["payment"], state["payee"]
-    amount = rules.format_inr(state["intent"]["amount"]) if state["intent"]["currency"] == "INR" else state["intent"]["amount"]
+    amount = _amount(state)
     if p["status"] == "settled":
         text = f"Paid {amount} to {payee['display_name']} ({payee['masked_account']}). Reference: {state['intent']['reference']}."
         subject, outcome = f"Payment settled: {amount} to {payee['display_name']}", "settled"
     else:
+        # The bank agent signs failed or rejected only when the bank has no such payment (ADR D35).
         text = f"The payment of {amount} to {payee['display_name']} did not go through ({p.get('reason') or p['status']}). No money left your account."
         subject, outcome = f"Payment not completed: {payee['display_name']}", p["status"]
+    deleg = await dlg.ensure_notice(state, d, "result")
     token = await d.tokens.user_token(state["subject"], "gateway", "notify:send")
-    await send_notification(d, token, f"{state['run_id']}:result", text, ["whatsapp", "email"], subject, dlg.run_header(state))
+    await send_notification(d, token, f"{state['run_id']}:result", text, ["whatsapp", "email"], subject, dlg.run_header({**state, **deleg}))
     await dlg.revoke_run(state, d, outcome)
-    return {"outcome": outcome, "reply": text}
+    return {"outcome": outcome, "reply": text, **deleg}
 
 
 async def reply(state: RunState, runtime: Runtime[Deps]) -> dict:

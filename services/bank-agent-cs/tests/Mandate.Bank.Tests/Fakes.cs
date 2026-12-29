@@ -71,7 +71,7 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
 
     private long Spent(string subject, string mandateId, DateTimeOffset since) => _payments.Values
         .Where(x => x.Subject == subject && x.Intent.MandateId == mandateId && x.CreatedAt >= since &&
-                    x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted or PaymentStatus.Settled)
+                    x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted or PaymentStatus.Unresolved or PaymentStatus.Settled)
         .Sum(x => x.Intent.AmountMinor);
 
     public Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)
@@ -102,7 +102,8 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
     {
         lock (_lock)
         {
-            var due = _payments.Values.Where(x => x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted && x.NextAttemptAt <= now)
+            var due = _payments.Values.Where(x => (x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted ||
+                    (x.Status == PaymentStatus.Unresolved && x.BankPaymentId is not null)) && x.NextAttemptAt <= now)
                 .OrderBy(x => x.NextAttemptAt).Take(limit).ToList();
             var claimed = new List<Payment>();
             foreach (var p in due)

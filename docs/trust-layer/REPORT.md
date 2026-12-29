@@ -260,7 +260,7 @@ documentation.
 - Cross-organisation federation and a public CA.
 - Per-run proof of possession.
 - Hardware-backed keys (HSM or KMS) for the intermediate. A `Signer` interface is in place.
-- A deployed audit monitor. The runbook and the tooling exist.
+- An audit monitor outside the cluster. One runs inside it (ADR D37).
 - Performance under load. The timings above come from an idle end-to-end stack.
 - Continuous integration on the public repository, and an external review before production use.
 

@@ -13,5 +13,5 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [gateway, orchestrator, bank-agent, trust-authority, trust-operator]
+        values: [gateway, orchestrator, bank-agent, trust-authority, trust-operator, audit-monitor]
   ttl: 1h

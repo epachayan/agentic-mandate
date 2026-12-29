@@ -147,6 +147,27 @@ async def ensure_payment(state: Mapping[str, Any], d: Any, intent: Mapping[str, 
     return {"delegation": deleg}
 
 
+async def ensure_notice(state: Mapping[str, Any], d: Any, about: str) -> dict:
+    """A certificate for a message sent long after the run started (ADR D35). An expired run certificate
+    cannot be renewed, so the run gets a new one from the default scope row, which only allows
+    notify:send. `about` names the message, so a retried node asks once. A trust authority failure
+    leaves the old header: the gateway then refuses the message and the refusal is counted (ADR D24)."""
+    run = (state.get("delegation") or {}).get("run")
+    if not active(d) or not run or _not_after(run) - d.now() >= d.payment_margin:
+        return {}
+    run_id, sub, scopes = state["run_id"], state["subject"], list(rules.DEFAULT_SCOPES)
+
+    async def issue() -> dict:
+        token = await d.tokens.user_token(sub, TRUST_AUDIENCE, "delegations:issue")
+        return await d.trust.issue_run(token, f"{run_id}:delegation:notice:{about}", run_id, scopes, d.run_ttl, None, None)
+
+    try:
+        body = await _call(d, "issue notice certificate", run_id, issue)
+    except TrustFailure:
+        return {}
+    return {"delegation": {"run": _record(body), "scopes": scopes, "pay_n": 0}} if body else {}
+
+
 async def revoke_run(state: Mapping[str, Any], d: Any, reason: str) -> None:
     """Best effort, idempotent: revoke every certificate of this run at its terminal state."""
     if not active(d) or not run_header(state):

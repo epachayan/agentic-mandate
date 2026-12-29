@@ -63,8 +63,8 @@ As version 1, with `"version": 2` and `audit` extended:
 
 | Failure | Check |
 |---|---|
-| `bundle_malformed` | the document has the fields above with the right types, `version` 1 |
-| `receipt_invalid` | ES256 signature against the bank agent JWKS, `typ` `mandate-receipt+jwt`, `iss`, `jti` equals `payment_id`, `status` one of settled, failed, rejected |
+| `bundle_malformed` | the document has the fields above with the right types, `version` 1 or 2 |
+| `receipt_invalid` | ES256 signature against the bank agent JWKS, `typ` `mandate-receipt+jwt`, `iss`, `jti` equals `payment_id`, `status` one of settled, failed, rejected, unresolved; `resolved_by` is `operator` and comes with a non-empty `bank_reference`, neither appears without the other, and never on an unresolved receipt |
 | `assertion_missing` | the receipt names an `approval_jti` but the bundle has no assertion |
 | `assertion_invalid` | ES256 signature against the gateway JWKS, `typ` `mandate-approval+jwt`, `iss`, `aud` `bank-agent`, `decision` `approved`, `accepted_at` within `[iat - 30 s, exp + 30 s]` |
 | `intent_mismatch` | the hash of `intent` (canonical-intent.md) equals the receipt's and the assertion's `intent_hash` |
@@ -77,6 +77,14 @@ As version 1, with `"version": 2` and `audit` extended:
 | `inclusion_invalid` | version 2: `inclusion.tree_size` equals the head's `tree_size`, `inclusion.leaf_index` equals the last `seq - 1`, and the path leads from that entry's leaf hash to `root_hash` (RFC 9162 2.1.3.2) |
 | `audit_segment_short` | version 2: the last entry is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`); otherwise an entry logged before acceptance (a revocation) could have been left out |
 | `issuance_not_logged` | an `issue` or `renew` entry with outcome `ok` for the payment certificate's serial and for its parent's (a renewal issues a new run certificate, so after a long approval wait the parent's issuance is its `renew` entry) |
+
+Notes (printed as `note`, not failures; ADR D35):
+
+- receipt status `unresolved`: the authorisation can be verified, but the payment outcome is not
+  determined. The bundle must not be read as proof that the money did or did not move. The final
+  receipt, in a later export, replaces the interim one.
+- `resolved_by`: the outcome is an operator's record of what the bank said, not the bank's own
+  message.
 
 What it does not prove: that the user read the approval prompt (only that their verified WhatsApp
 number pressed Approve), that the bank's own ledger matches the receipt, or anything about entries

@@ -157,7 +157,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     private const string PaymentColumns =
         "id, subject, client_reference, intent, intent_hash, end_to_end_id, approval_jti, status, bank_payment_id, reason, attempts, next_attempt_at, created_at, updated_at, receipt, version, " +
         "delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion, " +
-        "creditor_scheme, creditor_identification, creditor_name, initiation";
+        "creditor_scheme, creditor_identification, creditor_name, initiation, first_sent_at, resolved_by, bank_reference, resolution_key";
 
     private static Payment ReadPayment(NpgsqlDataReader r) => new()
     {
@@ -184,6 +184,10 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         ApprovalAssertion = r.IsDBNull(20) ? null : r.GetString(20),
         Creditor = r.IsDBNull(21) || r.IsDBNull(22) || r.IsDBNull(23) ? null : new CreditorSnapshot(r.GetString(21), r.GetString(22), r.GetString(23)),
         InitiationJson = r.IsDBNull(24) ? null : r.GetString(24),
+        FirstSentAt = r.IsDBNull(25) ? null : r.GetFieldValue<DateTimeOffset>(25),
+        ResolvedBy = r.IsDBNull(26) ? null : r.GetString(26),
+        BankReference = r.IsDBNull(27) ? null : r.GetString(27),
+        ResolutionKey = r.IsDBNull(28) ? null : r.GetString(28),
     };
 
     public async Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)
@@ -205,7 +209,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     {
         await using var cmd = new NpgsqlCommand("""
             SELECT COALESCE(SUM(amount_minor), 0) FROM payments
-            WHERE subject = @s AND mandate_id = @m AND created_at >= @since AND status IN ('accepted', 'submitted', 'settled')
+            WHERE subject = @s AND mandate_id = @m AND created_at >= @since AND status IN ('accepted', 'submitted', 'unresolved', 'settled')
             """, conn, tx);
         cmd.Parameters.AddWithValue("s", subject);
         cmd.Parameters.AddWithValue("m", mandateId);
@@ -225,7 +229,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     {
         await using var cmd = db.CreateCommand($"""
             UPDATE payments SET next_attempt_at = @until, version = version + 1
-            WHERE id IN (SELECT id FROM payments WHERE status IN ('accepted', 'submitted') AND next_attempt_at <= @now
+            WHERE id IN (SELECT id FROM payments
+                         WHERE (status IN ('accepted', 'submitted') OR (status = 'unresolved' AND bank_payment_id IS NOT NULL))
+                           AND next_attempt_at <= @now
                          ORDER BY next_attempt_at LIMIT @n FOR UPDATE SKIP LOCKED)
             RETURNING {PaymentColumns}
             """);
@@ -247,10 +253,13 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         await using var tx = await conn.BeginTransactionAsync(ct);
         var rows = await Exec(conn, tx, """
             UPDATE payments SET status = @st, bank_payment_id = @bid, reason = @reason, attempts = @att, next_attempt_at = @next,
-                updated_at = @upd, receipt = @receipt, version = version + 1
+                updated_at = @upd, receipt = @receipt, first_sent_at = @sent, resolved_by = @by, bank_reference = @ref,
+                resolution_key = @rkey, version = version + 1
             WHERE id = @id AND version = @ver
             """, ct, ("st", p.Status.Wire()), ("bid", (object?)p.BankPaymentId ?? DBNull.Value), ("reason", (object?)p.Reason ?? DBNull.Value),
             ("att", p.Attempts), ("next", p.NextAttemptAt), ("upd", p.UpdatedAt), ("receipt", (object?)p.Receipt ?? DBNull.Value),
+            ("sent", (object?)p.FirstSentAt ?? DBNull.Value), ("by", (object?)p.ResolvedBy ?? DBNull.Value),
+            ("ref", (object?)p.BankReference ?? DBNull.Value), ("rkey", (object?)p.ResolutionKey ?? DBNull.Value),
             ("id", p.Id), ("ver", expectedVersion));
         if (rows == 0)
         {

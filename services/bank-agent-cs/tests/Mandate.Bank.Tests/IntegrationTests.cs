@@ -82,6 +82,74 @@ public sealed class StoreContractTests
     }
 
     [Test, RequiresEnv("MANDATE_TEST_PG")]
+    public async Task Postgres_keeps_an_unresolved_payment_until_the_bank_answers()
+    {
+        var (store, db, _) = await Fresh();
+        await using var _db = db;
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var svc = new PaymentService(store, store, new RegoMirrorPolicy(), new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);
+        var intent = Fixtures.Intent();
+        var p = (await svc.SubmitAsync(Fixtures.Caller, "run-u:pay", "run-u", intent, FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "u1"), CancellationToken.None)).Payment!;
+        async Task<Payment> Current() => (await store.GetAsync(p.Subject, p.Id, CancellationToken.None))!;
+        async Task<string?> Violation(string sql)
+        {
+            await using var cmd = db.CreateCommand(sql);
+            return (await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync(), sql)).ConstraintName;
+        }
+
+        var bank = new LossyBank(clock) { Reply = _ => new BankOutcomeUnknownException("reply lost") };
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var signer = new JwsReceiptSigner(key.ExportPkcs8PrivateKeyPem(), "https://bank-agent.mandate.internal");
+        var proc = new SettlementProcessor(store, store, bank, signer, clock, new SettlementOptions { MaxUnknownOutcomeAttempts = 2 }, NullLogger<SettlementProcessor>.Instance);
+        await proc.RunOnceAsync(10, CancellationToken.None);
+        Assert.True((await Current()).FirstSentAt is not null, "first_sent_at stored");
+        Assert.Equal("payments_failed_needs_proof", await Violation("UPDATE payments SET status = 'failed', receipt = 'x'"), "the database refuses an unproven failure");
+        clock.Now = (await Current()).NextAttemptAt.AddSeconds(1);
+        await proc.RunOnceAsync(10, CancellationToken.None);
+        var open = await Current();
+        Assert.True(open.Status == PaymentStatus.Unresolved && open.Receipt is not null, "unresolved with an interim receipt");
+        Assert.Equal("payments_receipt_check", await Violation("UPDATE payments SET receipt = NULL"), "never without one");
+        Assert.Equal(145_000L, await store.PeriodSpentAsync(p.Subject, "vrp-1", DateTimeOffset.MinValue, CancellationToken.None), "still reserved");
+        clock.Now = open.FirstSentAt!.Value.AddHours(25);
+        Assert.Equal(0, await proc.RunOnceAsync(10, CancellationToken.None), "not claimed without a bank payment id");
+
+        var recon = new ReconciliationService(store, signer, clock, NullLogger<ReconciliationService>.Instance);
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(i => recon.RecordAsync(
+            new ReconciliationRequest("svc-operator", p.Subject, p.Id, $"recon-pg-{i}", ReconciliationOutcome.NotFound, "CASE-1"), CancellationToken.None)));
+        Assert.Equal(1, answers.Count(a => a.Status == ReconciliationStatus.Recorded), "one answer wins");
+        var end = await Current();
+        Assert.True(end.Status == PaymentStatus.Failed && end.ResolvedBy == "svc-operator" && end.BankReference == "CASE-1" && end.ResolutionKey is not null, "round trip");
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_PG")]
+    public async Task Postgres_migration_treats_claimed_payments_as_possibly_sent()
+    {
+        var (store, db, _) = await Fresh();
+        await using var _db = db;
+        async Task Sql(string sql)
+        {
+            await using var cmd = db.CreateCommand(sql);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        // Back to the schema before 0004, with one payment of each kind.
+        await Sql("""
+            DELETE FROM schema_migrations WHERE version = '0004_payment_outcome';
+            ALTER TABLE payments DROP CONSTRAINT payments_failed_needs_proof, DROP CONSTRAINT payments_receipt_check, DROP CONSTRAINT payments_status_check;
+            ALTER TABLE payments DROP COLUMN first_sent_at, DROP COLUMN resolved_by, DROP COLUMN bank_reference, DROP COLUMN resolution_key;
+            ALTER TABLE payments ADD CONSTRAINT payments_status_check CHECK (status IN ('accepted', 'submitted', 'settled', 'failed', 'rejected'));
+            ALTER TABLE payments ADD CONSTRAINT payments_check CHECK ((status IN ('settled', 'failed', 'rejected')) = (receipt IS NOT NULL));
+            INSERT INTO payments (id, subject, client_reference, intent, intent_hash, amount_minor, currency, mandate_id, payee_id, end_to_end_id,
+                status, next_attempt_at, created_at, updated_at, receipt, version)
+            SELECT v.id, m.subject, 'r', '{}', 'h', 1, 'INR', m.mandate_id, 'p', v.id, v.status, now(), now(), now(), v.receipt, v.version
+            FROM mandates m, (VALUES ('fresh', 'accepted', NULL, 0), ('claimed', 'accepted', NULL, 1), ('sent', 'submitted', NULL, 2), ('old', 'failed', 'x', 9))
+                AS v (id, status, receipt, version);
+            """);
+        await store.MigrateAsync(CancellationToken.None);
+        await using var read = db.CreateCommand("SELECT string_agg(id, ',' ORDER BY id) FROM payments WHERE first_sent_at = created_at");
+        Assert.Equal("claimed,sent", (string?)await read.ExecuteScalarAsync(), "only payments a worker has touched");
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_PG")]
     public async Task Postgres_mandate_change_between_evaluation_and_commit_is_not_accepted()
     {
         var (store, db, _) = await Fresh();

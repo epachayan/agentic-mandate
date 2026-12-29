@@ -9,14 +9,14 @@
     "client_reference": { "type": "string", "minLength": 1, "maxLength": 128 },
     "subject": { "type": "string", "minLength": 1 },
     "intent_hash": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
-    "status": { "enum": ["accepted", "submitted", "settled", "failed", "rejected"] },
-    "previous_status": { "enum": ["accepted", "submitted"] },
+    "status": { "enum": ["accepted", "submitted", "unresolved", "settled", "failed", "rejected"] },
+    "previous_status": { "enum": ["accepted", "submitted", "unresolved"] },
     "reason": { "type": "string", "maxLength": 64 },
-    "receipt": { "type": "string", "description": "Payment receipt JWS; present iff status is terminal" },
+    "receipt": { "type": "string", "description": "Payment receipt JWS; present iff status is terminal, or unresolved (an interim receipt, ADR D35)" },
     "occurred_at": { "type": "string", "format": "date-time" }
   },
   "allOf": [
-    { "if": { "properties": { "status": { "enum": ["settled", "failed", "rejected"] } } }, "then": { "required": ["receipt"] } }
+    { "if": { "properties": { "status": { "enum": ["unresolved", "settled", "failed", "rejected"] } } }, "then": { "required": ["receipt"] } }
   ],
   "additionalProperties": false
 }

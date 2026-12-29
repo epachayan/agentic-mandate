@@ -4,9 +4,9 @@ PYTHON ?= python3
 # Go builds each module on its own go.mod/go.sum (as CI and the Docker images do); go.work is for editors.
 export GOWORK := off
 
-.PHONY: lint audit test policy libs-go gateway trust bank orchestrator contracts delegation-vectors delegation-diff mandate-verify e2e demo k8s vectors
+.PHONY: lint audit test policy libs-go gateway trust bank orchestrator contracts delegation-vectors delegation-diff mandate-verify audit-monitor e2e demo k8s vectors
 
-test: policy libs-go gateway trust bank orchestrator contracts delegation-diff mandate-verify
+test: policy libs-go gateway trust bank orchestrator contracts delegation-diff mandate-verify audit-monitor
 
 # Static checks (CI job "lint"): ruff for all Python, golangci-lint for every Go module, dotnet format;
 # mypy for the orchestrator (CI job "orchestrator", which has its dependencies installed).
@@ -55,6 +55,9 @@ delegation-diff:
 mandate-verify:
 	$(PYTHON) -m unittest discover -s tools/mandate-verify
 
+audit-monitor:
+	$(PYTHON) -m unittest discover -s tools/audit-monitor
+
 # Rogue-agent containment demo (docs/demo.md): fresh stack, the bill is paid, then the attack.
 demo:
 	tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 $(PYTHON) tests/e2e/journey.py && $(PYTHON) tests/e2e/demo_rogue_agent.py; \
@@ -62,7 +65,7 @@ demo:
 
 contracts: delegation-vectors
 	$(PYTHON) contracts/tools/validate_samples.py gateway-message_received gateway-approval_decided \
-	  bank-payment_accepted bank-payment_settled bank-payment_rejected trust-trust_revoked
+	  bank-payment_accepted bank-payment_settled bank-payment_unresolved bank-payment_rejected trust-trust_revoked
 	$(PYTHON) contracts/tools/validate_trust_samples.py
 	$(PYTHON) contracts/tools/gen_merkle_vectors.py --check
 

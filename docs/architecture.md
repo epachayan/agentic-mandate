@@ -120,7 +120,10 @@ sequenceDiagram
   submissions and with mandate changes between policy evaluation and commit.
 * **Unknown outcomes are not failures.** A timeout or 5xx after the request reached the bank
   marks the payment `submitted` with `outcome_unknown` and resubmits with the same idempotency
-  key. The creditor and initiation are captured when the payment is accepted, so these retries do
+  key, for at most 23 hours after the first send. Each send is recorded before it happens. Without
+  an answer the payment becomes `unresolved`, never `failed`: the user is told the outcome is not
+  known, the spend stays reserved, and only the bank's answer, polled or recorded by an operator,
+  closes it (ADR D35). The creditor and initiation are captured when the payment is accepted, so these retries do
   not depend on mutable registry state. Settlement tests cover retries and ownership of the
   accepted instruction; current execution evidence is in [publication-readiness.md](publication-readiness.md).
 * **Crash-safe workflows.** LangGraph checkpoints each step to Postgres (`durability="sync"`); a

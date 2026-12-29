@@ -148,6 +148,25 @@ class MandateVerifyTest(unittest.TestCase):
         b["receipt"] = self.w.receipt(jti="pay_2")
         self.assertFails(b, "receipt_invalid")
 
+    def test_unresolved_is_not_reported_as_an_outcome(self):
+        b = self.w.bundle()
+        b["receipt"] = self.w.receipt(status="unresolved", reason="outcome_unknown")
+        rep = self.w.run(b)
+        self.assertEqual(rep.failures, [])
+        self.assertTrue(any("not determined" in n for n in rep.notes), rep.notes)
+        self.assertEqual(self.w.run(self.w.bundle()).notes, [])  # a settled payment leaves nothing open
+
+    def test_operator_resolution_is_named_and_complete(self):
+        b = self.w.bundle()
+        b["receipt"] = self.w.receipt(status="failed", reason="not_found_at_bank", resolved_by="operator", bank_reference="CASE 1")
+        rep = self.w.run(b)
+        self.assertEqual(rep.failures, [])
+        self.assertTrue(any("operator" in n and "CASE 1" in n for n in rep.notes), rep.notes)
+        for over in ({"resolved_by": "operator"}, {"bank_reference": "CASE 1"}, {"resolved_by": "agent", "bank_reference": "CASE 1"},
+                     {"resolved_by": "operator", "bank_reference": "CASE 1", "status": "unresolved"}):
+            b["receipt"] = self.w.receipt(**over)
+            self.assertFails(b, "receipt_invalid")
+
     def test_assertion_missing(self):
         b = self.w.bundle()
         b["approval_assertion"] = None
