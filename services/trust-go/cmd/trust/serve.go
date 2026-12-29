@@ -159,7 +159,7 @@ func buildServer(cfg *config.Config, pki trustMaterial, st *store.Postgres, nc *
 		Checkpoints: &audit.Checkpointer{Log: st, Key: pki.listKey, Issuer: cfg.ListIssuer},
 		Validator: auth.NewValidator(auth.Config{Issuer: cfg.Issuer, Audience: cfg.Audience, JWKSURL: cfg.JWKSURL,
 			AllowedAgents: cfg.AllowedAgents}),
-		Issuers: cfg.IssuerIDs, Operators: cfg.OperatorIDs, Roots: pki.roots, Intermediates: pki.intermediates,
+		Issuers: cfg.IssuerIDs, Operators: cfg.OperatorIDs, Monitors: cfg.MonitorIDs, Roots: pki.roots, Intermediates: pki.intermediates,
 		BundlePEM: pki.bundlePEM, JWKS: pki.listKey.JWKS(), RatePerMinute: cfg.RatePerMinute,
 		Ready: []httpapi.Readiness{st.Ping, natsReady(nc)},
 	}

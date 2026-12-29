@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,7 @@ type Config struct {
 	AllowedCallers                                                   []string // handshake allow-list
 	IssuerIDs                                                        []string // may issue and renew
 	OperatorIDs                                                      []string // may use delegations:revoke_any
+	MonitorIDs                                                       []string // may only read signed tree heads and consistency proofs
 
 	IntermediateCertFile string
 	IntermediateKeyFile  string
@@ -58,6 +60,7 @@ func Load() (*Config, error) {
 		SVIDCert: os.Getenv("SVID_CERT_FILE"), SVIDKey: os.Getenv("SVID_KEY_FILE"), SVIDBundle: os.Getenv("SVID_BUNDLE_FILE"),
 		TrustDomain:    env("TRUST_DOMAIN", "mandate.internal"),
 		AllowedCallers: list(os.Getenv("ALLOWED_CALLERS")), IssuerIDs: list(os.Getenv("ISSUER_IDS")), OperatorIDs: list(os.Getenv("OPERATOR_IDS")),
+		MonitorIDs:           list(os.Getenv("MONITOR_IDS")),
 		IntermediateCertFile: os.Getenv("INTERMEDIATE_CERT_FILE"), IntermediateKeyFile: os.Getenv("INTERMEDIATE_KEY_FILE"),
 		TrustBundleFile: os.Getenv("TRUST_BUNDLE_FILE"), SigningKeyFile: os.Getenv("SIGNING_KEY_FILE"),
 		ListIssuer:    env("LIST_ISSUER", "https://trust-authority.mandate.internal"),
@@ -101,6 +104,11 @@ func (c *Config) check() error {
 	need("SIGNING_KEY_FILE", c.SigningKeyFile)
 	if len(c.IssuerIDs) == 0 {
 		errs = append(errs, errors.New("ISSUER_IDS is required"))
+	}
+	for _, id := range c.MonitorIDs {
+		if _, scoped := c.Policy.WorkloadScopes[id]; scoped || slices.Contains(c.IssuerIDs, id) || slices.Contains(c.OperatorIDs, id) {
+			errs = append(errs, fmt.Errorf("MONITOR_IDS: %s must not also be an issuer, an operator or have WORKLOAD_SCOPES (ADR D37)", id))
+		}
 	}
 	if len(c.Policy.WorkloadScopes) == 0 {
 		errs = append(errs, errors.New("WORKLOAD_SCOPES is required"))
