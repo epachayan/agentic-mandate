@@ -17,26 +17,30 @@ new rule, docs and contracts in the same commit. Sources are public material onl
 "Merged" means merged into `work/mandate-tasks`, not into main. Whoever merges a branch updates its row in
 the same merge.
 
-| Task | Status | Branch | What is left |
-|---|---|---|---|
-| 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing |
-| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | in progress | `feat/task-2-decision-evidence` | the code; then review |
-| 2 Decision evidence (D36), orchestrator | written, waiting for review | `feat/task-2-extraction-claim` | merge only together with the bank half, which must first accept `extraction_claim` |
-| 3 OWASP mapping | merged | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35` | recheck after task 2 |
-| 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | starts when task 2 is merged |
-| 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing |
-| 6 MCP server | needs the owner's go-ahead | | |
-| 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below |
-| 7 Monitor review fixes, `make e2e` exit status | written, waiting for review | `fix/monitor-review` | review, then merge |
-| 7 Timestamps, external bank response | needs the owner's go-ahead | | |
-| 8 Hostile-custodian demo | needs the owner's go-ahead | | |
-| Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | written, waiting for review | `fix/go-1.27.5` | review, then merge |
-| RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; recommends keeping certificates | `docs/rfc8693-comparison` | the owner's decision |
-| README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing |
+| Task | Status | Branch | What is left | Who acts next |
+|---|---|---|---|---|
+| 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing | nobody |
+| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | in progress | `feat/task-2-decision-evidence` | the code; then review | Codex, then Claude Code reviews |
+| 2 Decision evidence (D36), orchestrator | written, waiting for review | `feat/task-2-extraction-claim` | merge only together with the bank half, which must first accept `extraction_claim` | Codex reviews |
+| 3 OWASP mapping | merged | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35` | recheck after task 2 | Codex |
+| 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | starts when task 2 is merged | Codex, then Claude Code reviews |
+| 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
+| 6 MCP server | needs the owner's go-ahead | | | owner |
+| 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
+| 7 Monitor review fixes, `make e2e` exit status | written, waiting for review | `fix/monitor-review` | review, then merge | Codex reviews |
+| 7 Timestamps, external bank response | needs the owner's go-ahead | | | owner |
+| 8 Hostile-custodian demo | needs the owner's go-ahead | | | owner |
+| Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | written, waiting for review | `fix/go-1.27.5` | review, then merge | Codex reviews |
+| RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; recommends keeping certificates | `docs/rfc8693-comparison` | the owner's decision | owner |
+| README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing | nobody |
 
 Before the one merge to main: every row above merged or deferred by the owner, a full run and `make lint`
 and `make audit` on `work/mandate-tasks`, and the owner's approval. The monitor has not run in a real
 Kubernetes cluster.
+
+Final checks before that merge: Claude Code runs them. Trying the monitor in a test cluster: owner. The
+sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
+this merge and nobody has started them, except the RFC 8693 comparison.
 
 ### Now
 
