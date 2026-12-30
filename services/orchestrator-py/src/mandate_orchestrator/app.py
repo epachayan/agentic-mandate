@@ -17,7 +17,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from .clients.base import ServiceClient, spiffe_context
+from .clients.base import ServiceClient, SvidFiles
 from .clients.services import Bank, Gateway, TrustAuthority
 from .config import Settings
 from .db import Database
@@ -79,7 +79,7 @@ def create_app(s: Settings) -> FastAPI:
                               client_auth=s.client_auth, client_secret=s.client_secret, client_key_pem=s.client_key_pem,
                               client_key_id=s.client_key_id, assertion_audience=s.oidc_issuer)
         if s.svid_mode == "files":
-            tls = spiffe_context(s.svid_cert_file, s.svid_key_file, s.svid_bundle_file)
+            tls = SvidFiles(s.svid_cert_file, s.svid_key_file, s.svid_bundle_file)
             gw = ServiceClient(s.gateway_url, verify=tls, expected_id=s.gateway_spiffe_id)
             bk = ServiceClient(s.bank_url, verify=tls, expected_id=s.bank_spiffe_id)
         else:

@@ -965,7 +965,7 @@ prior-payment counts, `outbox_unpublished (id) WHERE published_at IS NULL`.
 | Worker crashes after sending, or is down past the bank's idempotency window | bank-agent | the send was recorded first, so it is never failed, and nothing is sent after 23 h | `A_crash_after_sending_is_remembered`, `Nothing_is_sent_after_the_resubmission_window` |
 | Two workers claim one payment | bank-agent | `SKIP LOCKED` lease + version check | `Concurrent_workers_process_once` |
 | User revokes Google or realm access | gateway / orchestrator | `invalid_grant` → not connected / not linked; user asked to reconnect | `TestRevokedGrantMeansNotConnected`, `test_revoked_refresh_token_means_not_linked` |
-| SVID rotation | all | go-spiffe streams updates; file mode reloads on mtime (10 s) | `spiffetls`, `SvidFiles` |
+| SVID rotation | all | go-spiffe streams updates; file mode reloads on mtime (10 s; the orchestrator before each call) | `spiffetls`, `SvidFiles` in the bank agent and in `clients/base.py` |
 
 ---
 
