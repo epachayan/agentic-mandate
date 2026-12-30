@@ -64,8 +64,11 @@ their payee is missing, restore the original registry record or reconcile them m
 
 ### Policy release and migration 0005
 
-Drain old bank writers before applying migration 0005. Existing rows remain nullable, but the
-new insert trigger refuses a writer that has no decision record. Run
+Deploy the verifier that accepts evidence version 3 first. Drain old bank API and settlement
+writers before applying migration 0005. Existing rows remain nullable, but the new insert
+trigger refuses a writer that has no decision record. Replace the old replicas with the new
+writers before enabling version 3 acceptance and export; legacy in-flight payments continue
+through the legacy receipt and bundle path. Run
 `python tools/build_policy_bundle.py --check` on the reviewed release. Archive the `mandate`
 archive, `inventory.json`, `bank.env`, the exact Rego/data sources and the orchestrator prompt
 descriptor by the policy hash. Deploy one immutable bundle and the matching bank pins together;
