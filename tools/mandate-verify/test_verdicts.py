@@ -126,7 +126,12 @@ class VerdictTest(unittest.TestCase):
                     "approval_jti_missing", {"assertion_invalid"})
         self.expect(self.approval(self.w.bundle(), decision="rejected", exp=None), ask, UNDETERMINED,
                     "approval_time_missing", {"assertion_invalid"})
+        unrelated = self.expect(self.approval(self.w.bundle(), decision="rejected", intent_hash="A" * 43), ask,
+                                CONTRADICTED, "approval_intent_hash_differs", {"assertion_invalid"})
+        self.assertNotIn("gateway_recorded_rejected", unrelated.reasons)
         now = self.w.now
+        self.expect(self.approval(self.w.bundle(), iat=now + 1, exp=now - 1), ask, UNDETERMINED,
+                    "approval_time_invalid", set())
         self.expect(self.approval(self.w.bundle(), iat=now - 960, exp=now - 60), ask, CONTRADICTED, "approval_not_valid_at_acceptance",
                     {"assertion_invalid"})
         self.expect(self.without_approval(), ask, UNDETERMINED, "approval_missing", set())  # none was needed: valid, but no approval shown

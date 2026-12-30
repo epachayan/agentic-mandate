@@ -187,11 +187,14 @@ def gateway_approval(f: Facts) -> Answer:
     if not _text(a.get("decision")):
         missing.append("approval_decision_missing")
     elif a["decision"] == "rejected":
-        contrary.append("gateway_recorded_rejected")
+        if not contrary and not missing:
+            contrary.append("gateway_recorded_rejected")
     elif a["decision"] != "approved":
         missing.append("approval_decision_unrecognized")
     if not _number(a.get("iat")) or not _number(a.get("exp")):
         missing.append("approval_time_missing")
+    elif a["iat"] > a["exp"]:
+        missing.append("approval_time_invalid")
     elif not a["iat"] - LEEWAY <= f.accepted_at <= a["exp"] + LEEWAY:
         contrary.append("approval_not_valid_at_acceptance")
     # A signed rejection without the fields needed to bind it at acceptance proves no contrary fact here.
