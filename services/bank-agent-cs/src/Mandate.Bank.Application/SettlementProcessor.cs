@@ -182,16 +182,12 @@ public sealed class SettlementProcessor(
 
     private async Task PollAsync(Payment p, DateTimeOffset now, CancellationToken ct)
     {
-        // As accepted, not as the registry says now. Only a legacy payment has no snapshot.
-        var creditor = p.Creditor;
-        if (creditor is null && await registry.GetPayeeAsync(p.Subject, p.Intent.PayeeId, ct) is { } payee)
-        {
-            creditor = new CreditorSnapshot(payee.SchemeName, payee.Identification, payee.DisplayName);
-        }
+        // An old payment may have no snapshot. Its current registry account cannot prove what was sent.
+        // The signed-response verifier keeps such a payment unresolved.
         BankResult result;
         try
         {
-            result = await bank.GetStatusAsync(p.BankPaymentId!, new ExpectedPayment(p.EndToEndId, p.Intent, creditor), ct);
+            result = await bank.GetStatusAsync(p.BankPaymentId!, new ExpectedPayment(p.EndToEndId, p.Intent, p.Creditor), ct);
         }
         catch (Exception ex) when (ex is BankTransientException or BankOutcomeUnknownException)
         {

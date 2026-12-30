@@ -187,8 +187,10 @@ and set `Bank__VrpResponseJwksFile` and `Bank__VrpResponseIssuer`. If the bank s
 leaves a payment open. The same trial shows whether the bank returns the payee account and its scheme exactly as sent, which a
 signed answer must. The file is read at start-up: add a new key before the bank starts to use it, and restart. A log
 line `bank response signature: ...` with payments that stay open means wrong or outdated keys,
-and `signed bank response: ... is not this payment's` means other references or terms than we instructed: ask the bank. The payments are not
-lost, they are polled again. Keep old keys for as long as evidence must be checked.
+and `signed bank response: ... is not this payment's` means other references or terms than we instructed: ask the bank. A legacy
+payment without a saved creditor snapshot cannot match a signed status response to the account originally sent, even if today's
+registry has a payee. Reconcile it from the bank's records. Other mismatches are polled again; they are not proof of
+failure. Keep old keys for as long as evidence must be checked.
 
 Deploy the verifier that accepts evidence version 4 before the bank agent. Migration 0006 only adds nullable columns.
 Migration 0007 (ADR D39) only adds an index; writes to `payments` wait while it is built, so run it at a quiet time on a large table.
