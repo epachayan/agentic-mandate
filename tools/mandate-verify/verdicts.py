@@ -186,8 +186,10 @@ def gateway_approval(f: Facts) -> Answer:
     contrary, missing = _assertion_binding(f)
     if not _text(a.get("decision")):
         missing.append("approval_decision_missing")
+    elif a["decision"] == "rejected":
+        contrary.append("gateway_recorded_rejected")
     elif a["decision"] != "approved":
-        contrary.append("gateway_recorded_" + ("rejected" if a["decision"] == "rejected" else "another_decision"))
+        missing.append("approval_decision_unrecognized")
     if not _number(a.get("iat")) or not _number(a.get("exp")):
         missing.append("approval_time_missing")
     elif not a["iat"] - LEEWAY <= f.accepted_at <= a["exp"] + LEEWAY:

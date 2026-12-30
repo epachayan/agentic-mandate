@@ -119,6 +119,8 @@ class VerdictTest(unittest.TestCase):
         ask = "gateway_approval"
         self.expect(self.w.bundle(), ask, SETTLED, "approved_and_bound", set())
         self.expect(self.approval(self.w.bundle(), decision="rejected"), ask, CONTRADICTED, "gateway_recorded_rejected", {"assertion_invalid"})
+        self.expect(self.approval(self.w.bundle(), decision="pending"), ask, UNDETERMINED, "approval_decision_unrecognized",
+                    {"assertion_invalid"})
         now = self.w.now
         self.expect(self.approval(self.w.bundle(), iat=now - 960, exp=now - 60), ask, CONTRADICTED, "approval_not_valid_at_acceptance",
                     {"assertion_invalid"})
