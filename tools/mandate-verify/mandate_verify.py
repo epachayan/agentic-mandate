@@ -473,8 +473,8 @@ def check_resolution(receipt: dict) -> None:
 
 def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep: Report) -> dict | None:
     """Version 2 (ADR D26): the segment's last entry is proven included in a signed tree head, and
-    the segment runs past accepted_at + PROOF_MARGIN (or to the head), so nothing logged at or before
-    acceptance is missing from it. Returns the tree head if the segment is proven to be in it."""
+    the segment runs past accepted_at + PROOF_MARGIN, or to a head not signed before acceptance (LEEWAY for
+    clocks), so nothing logged at or before acceptance is missing from it. Returns the tree head if the segment is proven to be in it."""
     from datetime import datetime
     inc, last = b["audit"]["inclusion"], entries[-1]
     try:
@@ -500,6 +500,9 @@ def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep
         return cp
     if last_at <= b["accepted_at"] + PROOF_MARGIN and last["seq"] != cp["tree_size"]:
         rep.fail("audit_segment_short", f"the segment ends at seq {last['seq']}, before accepted_at + {PROOF_MARGIN} s and not at the head")
+    elif last_at <= b["accepted_at"] and not (_int(cp.get("at")) and cp["at"] >= b["accepted_at"] - LEEWAY):
+        # A head from before acceptance cannot show a revocation logged between the two.
+        rep.fail("audit_segment_short", f"the segment ends at a head signed at {cp.get('at')!r}, before accepted_at {b['accepted_at']}")
     return cp
 
 
