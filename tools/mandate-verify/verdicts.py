@@ -71,7 +71,7 @@ class Answer:
 
 RECORDS_BOUND = Question(
     "records_bound", "The signed records in this bundle are about this payment, intent, user, acceptance time and delegation",
-    "the bank agent, the gateway and the trust authority, each by its own signature",
+    "the bank agent and trust authority; the gateway when an approval assertion is present",
     ("receipt", "approval_assertion", "delegation", "decision_evidence"),
     ("Says that the records belong together, not that the payment was right or that it was made",))
 GATEWAY_APPROVAL = Question(
