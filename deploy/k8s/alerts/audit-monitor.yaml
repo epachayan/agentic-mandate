@@ -1,5 +1,6 @@
 # Alerts for the audit log monitor (ADR D37). Needs the Prometheus Operator CRDs and kube-state-metrics,
 # so it is applied on its own: kubectl apply -n mandate -f deploy/k8s/alerts/audit-monitor.yaml
+# Tests: audit-monitor.test.yaml (make alerts).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -9,7 +10,8 @@ spec:
     - name: audit-monitor
       rules:
         - alert: AuditLogCheckFailed
-          expr: kube_job_status_failed{namespace="mandate", job_name=~"audit-monitor-[0-9]+"} > 0
+          # The job's final condition. kube_job_status_failed counts pods, so it stays set after a good retry.
+          expr: kube_job_failed{namespace="mandate", job_name=~"audit-monitor-[0-9]+", condition="true"} == 1
           labels: { severity: critical }
           annotations:
             summary: The audit log check failed

@@ -1,0 +1,51 @@
+# promtool tests for audit-monitor.yaml. `make alerts` extracts the rules to .rules.yaml and runs them.
+rule_files: [.rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a failed pod followed by a successful retry is not a failed check
+    interval: 1m
+    input_series:
+      - { series: 'kube_job_status_failed{namespace="mandate", job_name="audit-monitor-123"}', values: '1x20' }
+      - { series: 'kube_job_complete{namespace="mandate", job_name="audit-monitor-123", condition="true"}', values: '0 1x19' }
+      - { series: 'kube_cronjob_status_last_successful_time{namespace="mandate", cronjob="audit-monitor"}', values: '0 60x19' }
+    alert_rule_test:
+      - { eval_time: 15m, alertname: AuditLogCheckFailed, exp_alerts: [] }
+      - { eval_time: 15m, alertname: AuditLogNotChecked, exp_alerts: [] }
+
+  - name: a job that ends as failed fires at once, the set-up job does not
+    interval: 1m
+    input_series:
+      - { series: 'kube_job_failed{namespace="mandate", job_name="audit-monitor-124", condition="true"}', values: '0 1x5' }
+      - { series: 'kube_job_failed{namespace="mandate", job_name="audit-monitor-first", condition="true"}', values: '1x6' }
+    alert_rule_test:
+      - { eval_time: 0m, alertname: AuditLogCheckFailed, exp_alerts: [] }
+      - eval_time: 1m
+        alertname: AuditLogCheckFailed
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: mandate, job_name: audit-monitor-124, condition: "true" }
+            exp_annotations:
+              summary: The audit log check failed
+              description: Read the job's log line. "tampering_suspected" means treat it as trust authority compromise (docs/operations.md).
+
+  - name: no success for an hour fires after ten more minutes
+    interval: 1m
+    input_series:
+      - { series: 'kube_cronjob_status_last_successful_time{namespace="mandate", cronjob="audit-monitor"}', values: '0x90' }
+    alert_rule_test:
+      - { eval_time: 69m, alertname: AuditLogNotChecked, exp_alerts: [] }
+      - eval_time: 72m
+        alertname: AuditLogNotChecked
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: mandate, cronjob: audit-monitor }
+            exp_annotations: &stale
+              summary: The audit log has not been checked successfully for an hour
+              description: The monitor is not running, not initialised or cannot reach the trust authority. A rewrite would go unnoticed.
+
+  - name: a monitor that never ran fires
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: AuditLogNotChecked
+        exp_alerts:
+          - { exp_labels: { severity: critical, namespace: mandate, cronjob: audit-monitor }, exp_annotations: *stale }
