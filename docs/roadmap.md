@@ -27,7 +27,7 @@ the same merge.
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
 | 6 MCP server | needs the owner's go-ahead | | | owner |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
-| 7 Monitor review fixes, `make e2e` exit status | written, waiting for review | `fix/monitor-review` | review, then merge | Codex reviews |
+| 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
 | 7 Timestamps, external bank response | needs the owner's go-ahead | | | owner |
 | 8 Hostile-custodian demo | needs the owner's go-ahead | | | owner |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | written, waiting for review | `fix/go-1.27.5` | review, then merge | Codex reviews |

@@ -133,6 +133,42 @@ class MonitorTest(unittest.TestCase):
         self.state.head.write_text(Signer("ta1").sign("mandate-checkpoint+jwt", {"iss": mv.TRUST_ISS, "count": 1, "tree_size": 1, "root_hash": "AA", "at": NOW}))
         self.refused("state_invalid", 1)
 
+    def grown_twice(self) -> list[str]:
+        """Accepts heads of 21, 40 and 41 entries and returns heads.log."""
+        self.init()
+        for n in (19, 1):
+            self.log.grow(n)
+            self.check()
+        return (self.state.dir / "heads.log").read_text().splitlines()
+
+    def test_putting_back_an_older_head_cannot_hide_a_rewrite(self):
+        for older in (0, 1):  # two entries behind, then one (which a crash can also cause)
+            with self.subTest(older=older), tempfile.TemporaryDirectory() as d:
+                self.state, self.log = am.State(Path(d)), FakeLog(21)
+                self.keys = self.log.signer.keys()
+                heads = self.grown_twice()
+                self.state.head.write_text(heads[older])
+                self.log.entries[40] = bytes(32)  # after the older heads, before the newest
+                self.refused("consistency_invalid" if older else "state_invalid", 1)
+
+    def test_a_crash_between_the_two_state_files_is_recovered(self):
+        heads = self.grown_twice()
+        self.state.head.write_text(heads[1])
+        self.assertEqual(self.check()["previous_size"], 41, "compared with the newer head")
+        self.assertEqual(self.check()["previous_size"], 41)
+
+    def test_a_shortened_or_missing_heads_log_is_refused(self):
+        heads = self.grown_twice()
+        path = self.state.dir / "heads.log"
+        path.write_text("\n".join(heads[:2]) + "\n")
+        self.refused("state_invalid", 1)
+        path.write_text(heads[0] + "\n" + heads[1] + "\n" + heads[2][:50])
+        self.refused("state_invalid", 1)
+        path.write_text("")
+        self.refused("state_missing", 2)
+        path.unlink()
+        self.refused("state_missing", 2)
+
     def test_init_happens_once_and_needs_a_valid_head(self):
         self.log.over = {"iss": "https://elsewhere"}
         with self.assertRaises(am.MonitorError) as cm:

@@ -728,8 +728,12 @@ those heads. A rewrite would have gone unnoticed.
 3. *Pinned keys.* The keys that sign tree heads come from a ConfigMap that an operator fills. Fetching
    them from the trust authority would let a compromised one vouch for itself.
 4. *Nothing resets it quietly.* `init` stores the first head once, is started by hand, and refuses if
-   any head was ever stored. A missing head fails the check.
-5. *Two alerts.* A failed check, and no successful check for an hour. The second covers a monitor that
+   any head was ever stored. A missing head fails the check. The stored head must also agree with the
+   end of `heads.log`, which keeps the head at every accepted size, so putting back an older head alone
+   cannot hide a rewrite. The one accepted difference is a head exactly one entry behind, which a crash
+   between the two writes leaves; the newer entry is then used.
+5. *Two alerts.* A check job that ended as failed (a good retry does not count as a failure), and no
+   successful check for an hour, which fires after about 70 minutes. The second covers a monitor that
    was stopped, never initialised or cannot reach the trust authority. Exit 1 (tampering suspected) is
    not retried; exit 2 (nothing could be checked) is.
 
@@ -737,8 +741,11 @@ those heads. A rewrite would have gone unnoticed.
 operator identity (far more power than reading). Resetting to the current head when the stored one is
 missing (that is what an attacker would want).
 
-**Limits.** The monitor proves that the log was not rewritten since the first stored head; it says
-nothing about earlier entries, or about entries that were never logged. A rewrite and its repair
-between two runs go unseen. It runs in the same cluster: someone who controls the cluster can change
-the pinned keys, the stored head and the alerts together. An outside witness or RFC 3161 timestamps
-would close that, and stay in task 7.
+**Limits.** The monitor checks that the signed tree heads it is shown extend the ones it kept. It says
+nothing about entries before the first stored head, or about entries that were never logged. It does not
+recompute the stored entries, cannot tell an idle log from one that stopped recording, and cannot see a
+different log shown only to others. A rewrite and its repair between two runs go unseen. Putting back
+both state files together also goes unseen, unless someone compares them with a head kept elsewhere. It runs in the same cluster: someone who controls the cluster can change
+the pinned keys, the stored head and the alerts together. An outside witness
+that compares heads would add an independent check; RFC 3161 timestamps would prove when a head existed,
+not that everyone saw the same log. Both stay in task 7.

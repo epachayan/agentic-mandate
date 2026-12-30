@@ -165,7 +165,9 @@ jobs:
       - run: python contracts/tools/validate_samples.py gateway-message_received gateway-approval_decided bank-payment_accepted bank-payment_settled bank-payment_unresolved bank-payment_rejected trust-trust_revoked
       - run: python contracts/tools/validate_trust_samples.py
       - run: python contracts/tools/gen_merkle_vectors.py --check
+      - run: python -m unittest discover -s tools/mandate-verify
       - run: python -m unittest discover -s tools/audit-monitor
+      - run: make alerts
 
   e2e:
     runs-on: ubuntu-24.04
