@@ -61,6 +61,10 @@ def main() -> int:
     for p in rep.passed:
         print(f"   .    {p}")
     check(not rep.failures, f"evidence for {pay_id} ({row[1]} minor to {row[2]}) verifies", rep.failures)
+    for a in rep.answers:
+        print(f"   .    {a.verdict.replace('_', ' ')}: {a.question.claim}")
+    check({a.question.id for a in rep.answers if a.verdict != "settled"} == {"bank_ledger_paid", "user_understood"},
+          "every answerable dispute question is settled, and the other two stay open")
     print(f"   bundle: {files['bundle']}")
 
     # (b) a compromised run tries to exceed its authority

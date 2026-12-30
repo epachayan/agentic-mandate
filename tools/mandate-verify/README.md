@@ -11,12 +11,27 @@ python tools/mandate-verify/mandate_verify.py bundle.json --trust-bundle bundle.
   --gateway-jwks gateway-jwks.json --bank-jwks bank-jwks.json --trust-jwks trust-jwks.json
 ```
 
-Checks a payment's evidence bundle (versions 1 and 2, [contracts/evidence.md](../../contracts/evidence.md)).
+Checks a payment's evidence bundle (versions 1 to 3, [contracts/evidence.md](../../contracts/evidence.md)).
 The receipt, the approval assertion, the delegation chain (rules R1 to R11 at acceptance time, with
-revocations taken from the audit segment) and the audit segment must agree. For version 2, the
+revocations taken from the audit segment) and the audit segment must agree. From version 2, the
 segment's last entry must be proven included in a signed tree head, and the segment must reach
-past acceptance. Every failure is printed by name (`FAIL intent_mismatch: ...`); the exit code is 0
+past acceptance. Version 3 adds the bank's record of the policy decision (ADR D36). Every failure is printed by name (`FAIL intent_mismatch: ...`); the exit code is 0
 only when all checks pass.
+
+Then it answers nine dispute questions (ADR D38), each as *settled*, *contradicted* or *cannot be
+determined*, with the claim, the source and the limits:
+
+```text
+settled              The bank agent's receipt records this payment as paid [recorded_paid]
+                     why: receipt_settled, receipt_status "settled", stated_by "bank_agent", ...; source: the bank agent's signature
+                     limit: This is what the receipt says, not the external bank's ledger
+cannot be determined The money moved at the external bank [bank_ledger_paid]
+```
+
+Two questions are never answered from a bundle: whether the money moved at the external bank, and whether
+the user understood the prompt. An answer does not change the exit code: a genuine receipt for a rejected
+payment is valid evidence, so it exits 0 and contradicts "paid". `--format json` prints the checks and the
+answers as one document; read `verification.valid` before the answers. The rules are in the contract.
 
 ## Audit log consistency
 
@@ -34,5 +49,5 @@ every new head it fetches; a failure means history was rewritten (docs/operation
 python -m unittest discover -s tools/mandate-verify -v
 ```
 
-The tests use one valid bundle and one broken bundle per failure type, the independent Merkle
+The tests use one valid bundle, one broken bundle per failure type, one bundle per verdict, the independent Merkle
 vectors (`contracts/testdata/merkle-vectors.json`), and proofs served by the Go trust authority.

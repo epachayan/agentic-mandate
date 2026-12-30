@@ -124,6 +124,37 @@ Notes (printed as `note`, not failures; ADR D35):
 - `resolved_by`: the outcome is an operator's record of what the bank said, not the bank's own
   message.
 
+## Questions and answers (ADR D38)
+
+After the checks, `tools/mandate-verify` answers these questions. *Settled*: every fact the claim needs is
+present, signed and bound to this payment. *Contradicted*: a signed statement bound to this payment says the
+opposite. *Cannot be determined*: anything else, including missing, altered or unverifiable evidence. "Bound"
+means that the receipt is valid and its `jti`, `intent_hash`, `sub`, `accepted_at` and `delegation_serial` equal
+the bundle's. The answers never change the exit code: 0 means that every check above passed.
+
+| Question | Settled | Contradicted |
+|---|---|---|
+| `records_bound`: the signed records are about this payment, intent, user, acceptance time and delegation | receipt, approval (if the receipt names one), delegation and decision record (version 3) are authentic and agree | a signed value differs from the bundle's or from another signed value |
+| `gateway_approval`: the approval in the bundle is the gateway's valid approval of exactly this payment | signed, `approved`, valid at `accepted_at`, same intent, user and approval id as the receipt | the gateway signed another decision, or an approval for another intent, user, id or time |
+| `delegated_authority`: the delegation allowed this payment at acceptance | rules R1 to R11 pass and both issuances are logged in a segment that reaches acceptance | a genuine chain refuses it: validity time, narrowing, revocation, user, scope, payee, currency or amount |
+| `unrevoked_at_acceptance`: the supplied log segment holds no revocation of it at or before acceptance | the authentic segment starts with both issuances, reaches acceptance and has none | it has one |
+| `issuance_in_history`: the supplied segment records both issuances | both entries are there | the authentic segment reaches acceptance and lacks one |
+| `decision_record`: the bank's signed record is a complete, consistent account of the accepting decision | version 3 and every check on the record passes | the record matches the receipt's digest, but does not accept this payment or is inconsistent |
+| `recorded_paid`: the bank agent's receipt records this payment as paid | receipt status `settled`; `stated_by` says whether an operator recorded it | receipt status `failed` or `rejected` |
+| `bank_ledger_paid`: the money moved at the external bank | never | never |
+| `user_understood`: the user read and understood the amount and the payee | never | never |
+| `retained_history_extends` (consistency command): the newer log contains the whole older one | the consistency proof verifies | two signed heads of one size have different roots |
+
+A segment *reaches acceptance* if its last entry is later than `accepted_at`, or if it ends at a head signed
+at or after it. A caller identity that differs from the certificate's leaves the delegation undetermined,
+because the bundle's `peer_spiffe_id` is not signed.
+
+`--format json` prints one document: `report_version` 1, `bundle_version`, `payment_id`, `accepted_at` (null if
+the bundle is malformed), `verification` (`valid`, `passed`, `notes`, `failures` with `type` and `detail`) and
+`questions` (`id`, `claim`, `verdict`, `reasons`, `source`, `evidence`, `limits`, `details`). The consistency command
+prints `report_version`, `verification` and `questions`. Verdicts are `settled`, `contradicted` and
+`cannot_be_determined`. A reader must look at `verification.valid` first.
+
 What it does not prove: that the user read the approval prompt (only that their verified WhatsApp
 number pressed Approve), that the bank's own ledger matches the receipt, or anything about entries
 before the segment. Nor that the signed tree head is the one everyone else saw: that is what a

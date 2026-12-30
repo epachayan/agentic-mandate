@@ -6,12 +6,16 @@
     python tools/mandate-verify/mandate_verify.py consistency old-checkpoint.jws new-checkpoint.jws \
         proof.json --trust-jwks trust-jwks.json
 
-The first form checks an evidence bundle (version 1 or 2). The second checks that the trust
+The first form checks an evidence bundle (version 1, 2 or 3). The second checks that the trust
 authority's audit log behind a newer signed tree head extends the one behind an older head
 (GET /v1/audit/consistency): that is how a monitor detects a rewritten log.
 
 A bundle can verify although nobody knows yet whether the money moved (receipt status "unresolved",
 ADR D35); that is printed as a `note`, never as paid or unpaid.
+
+After the checks, one answer per dispute question is printed: settled, contradicted or cannot be
+determined (verdicts.py, ADR D38). The answers never change the exit code. `--format json` prints the
+checks and the answers as one JSON document.
 
 Exit 0 only if every check passes; otherwise each failure is printed as `FAIL <type>: <detail>`.
 Python standard library plus `cryptography`. The certificate rules are the repository's reference
@@ -37,6 +41,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "contracts" / "tools"))
 import decision_evidence
+import verdicts
 from decision_canonical import loads as decision_loads
 
 import delegation_ref
@@ -56,6 +61,8 @@ class Report:
     failures: list[tuple[str, str]] = field(default_factory=list)
     passed: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # what the evidence leaves open; not a failure
+    facts: verdicts.Facts = field(default_factory=verdicts.Facts)
+    answers: list[verdicts.Answer] = field(default_factory=list)  # one per dispute question (ADR D38)
 
     def fail(self, kind: str, detail: str) -> None:
         self.failures.append((kind, detail))
@@ -290,6 +297,14 @@ def chain_serials(header: str) -> list[str]:
 
 def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: dict, trust_keys: dict, *,
            gateway_iss: str = GATEWAY_ISS, bank_iss: str = BANK_ISS, trust_iss: str = TRUST_ISS) -> Report:
+    """Every check, then the answers that follow from what the checks established."""
+    rep = _check(bundle, trust_bundle_pem, gateway_keys, bank_keys, trust_keys, gateway_iss, bank_iss, trust_iss)
+    rep.answers = verdicts.answers(rep.facts)
+    return rep
+
+
+def _check(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: dict, trust_keys: dict,
+           gateway_iss: str, bank_iss: str, trust_iss: str) -> Report:
     rep = Report()
     why = _shape(bundle)
     if why:
@@ -298,6 +313,9 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
     b = bundle
     at = b["accepted_at"]
     intent = b["intent"]
+    facts = rep.facts
+    facts.version, facts.payment_id, facts.accepted_at = b["version"], b["payment_id"], at
+    facts.subject, facts.intent_hash = intent["subject"], intent_hash(intent)
 
     # receipt (tokens.md section 3)
     receipt: dict = {}
@@ -305,11 +323,13 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
         receipt = verify_jws(b["receipt"], bank_keys, "mandate-receipt+jwt")
         if receipt.get("iss") != bank_iss:
             raise JWSError(f"iss {receipt.get('iss')!r}")
+        facts.receipt_signed = receipt
         if receipt.get("jti") != b["payment_id"]:
             raise JWSError("jti is not the payment id")
         if receipt.get("status") not in ("settled", "failed", "rejected", "unresolved"):
             raise JWSError(f"status {receipt.get('status')!r}")
         check_resolution(receipt)
+        facts.receipt_valid = True
         rep.ok(f"receipt signed by the bank agent: {receipt['status']}")
         if receipt["status"] == "unresolved":
             rep.notes.append("payment outcome not determined: the bank has not confirmed whether the money moved; ask for the final receipt")
@@ -325,10 +345,12 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
         if receipt.get("approval_jti"):
             rep.fail("assertion_missing", f"the receipt names approval {receipt['approval_jti']} but the bundle has no assertion")
     else:
+        facts.assertion_present = True
         try:
             assertion = verify_jws(b["approval_assertion"], gateway_keys, "mandate-approval+jwt")
             if assertion.get("iss") != gateway_iss or assertion.get("aud") not in ("bank-agent", ["bank-agent"]):
                 raise JWSError(f"iss or aud {assertion.get('iss')!r} {assertion.get('aud')!r}")
+            facts.assertion_signed = assertion
             if assertion.get("decision") != "approved":
                 raise JWSError(f"decision {assertion.get('decision')!r}")
             iat, exp = assertion.get("iat"), assertion.get("exp")
@@ -340,13 +362,13 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
             assertion = {}
 
     # agreement: intent hash, user, approval id, delegation
-    h = intent_hash(intent)
+    h = facts.intent_hash
     for name, claims in (("receipt", receipt), ("assertion", assertion)):
         if claims and claims.get("intent_hash") != h:
             rep.fail("intent_mismatch", f"{name} intent_hash {claims.get('intent_hash')!r} is not the intent's {h}")
     if assertion and receipt and assertion.get("jti") != receipt.get("approval_jti"):
         rep.fail("approval_mismatch", f"assertion jti {assertion.get('jti')!r} != receipt approval_jti {receipt.get('approval_jti')!r}")
-    serials = chain_serials(b["delegation"])
+    serials = facts.serials = chain_serials(b["delegation"])
     if receipt:
         if not serials or receipt.get("delegation_serial") != serials[0]:
             rep.fail("delegation_mismatch", f"receipt delegation_serial {receipt.get('delegation_serial')!r} is not the payment certificate's")
@@ -356,7 +378,7 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
 
     # audit segment and checkpoint (delegation.md section 9)
     entries = b["audit"]["entries"]
-    chain_ok = True
+    chain_ok, head = True, None
     try:
         prev = b64d(entries[0]["prev_hash"])
         for i, e in enumerate(entries):
@@ -379,12 +401,17 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
             if cp.get("count") != entries[-1]["seq"] or cp.get("head_hash") != entries[-1]["entry_hash"]:
                 raise JWSError(f"checkpoint (count {cp.get('count')}) does not sign the last entry (seq {entries[-1]['seq']})")
             rep.ok(f"checkpoint signed by the trust authority over {cp['count']} entries")
+            head = cp
         except JWSError as e:
             rep.fail("checkpoint_invalid", str(e))
     else:
-        audit_v2(b, entries, trust_keys, trust_iss, rep)
+        head = audit_v2(b, entries, trust_keys, trust_iss, rep)
+    if chain_ok and head is not None:
+        facts.audit_anchored = True
+        facts.audit_covers = "audit_segment_short" not in rep.kinds() and reaches(entries[-1], head, at)
     # A renewal issues a new run certificate, so its entry is that certificate's issuance.
     logged = {e["serial"] for e in entries if e["action"] in ISSUANCE_ACTIONS and e["outcome"] == "ok"} if chain_ok else set()
+    facts.issued = logged
     for s in serials[:-1]:  # the agent certificates; the intermediate is not issued through the log
         if s not in logged:
             rep.fail("issuance_not_logged", f"no logged issuance of certificate {s}")
@@ -405,6 +432,15 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
         rep.ok(f"delegation verifies at accepted_at: payment certificate {serials[0]} for {intent['payee_id']}")
     else:
         rep.fail("certificate_invalid", f"{r.reason} ({r.rule})")
+    facts.delegation_reason = "" if r.ok else r.reason
+    # Is the chain genuine, whatever it allows? The same rules without validity time and R8 to R11.
+    genuine = delegation_ref.verify(b["delegation"], trust_bundle_pem, at, {}, "", "", {}, disabled={"R3", "R8", "R9", "R10", "R11"})
+    if genuine.ok:
+        facts.chain_claims = genuine.claims
+        try:
+            facts.revoked = revoked_serials(entries, serials, genuine.claims, at)
+        except ValueError:
+            facts.revoked = None  # an entry's time is not readable
 
     users = {intent["subject"]} | {c.get("sub") for c in (receipt, assertion) if c} | ({r.claims.get("sub")} if r.ok else set())
     if len(users) != 1:
@@ -423,10 +459,10 @@ def check_resolution(receipt: dict) -> None:
         raise JWSError("an unresolved payment cannot have been resolved")
 
 
-def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep: Report) -> None:
+def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep: Report) -> dict | None:
     """Version 2 (ADR D26): the segment's last entry is proven included in a signed tree head, and
     the segment runs past accepted_at + PROOF_MARGIN (or to the head), so nothing logged at or before
-    acceptance is missing from it."""
+    acceptance is missing from it. Returns the tree head if the segment is proven to be in it."""
     from datetime import datetime
     inc, last = b["audit"]["inclusion"], entries[-1]
     try:
@@ -434,7 +470,7 @@ def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep
         rep.ok(f"signed tree head from the trust authority over {cp['tree_size']} entries")
     except JWSError as e:
         rep.fail("checkpoint_invalid", str(e))
-        return
+        return None
     try:
         path = [b64d(p) for p in inc["path"]]
         ok = inc["tree_size"] == cp["tree_size"] and inc["leaf_index"] == last["seq"] - 1 and \
@@ -443,11 +479,24 @@ def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep
         ok = False
     if not ok:
         rep.fail("inclusion_invalid", f"seq {last['seq']} is not proven included in the tree head of {cp['tree_size']} entries")
-        return
+        return None
     rep.ok(f"audit seq {last['seq']} included in the signed tree head")
     last_at = datetime.fromisoformat(last["at"].replace("Z", "+00:00")).timestamp()
     if last_at <= b["accepted_at"] + PROOF_MARGIN and last["seq"] != cp["tree_size"]:
         rep.fail("audit_segment_short", f"the segment ends at seq {last['seq']}, before accepted_at + {PROOF_MARGIN} s and not at the head")
+    return cp
+
+
+def reaches(last: dict, head: dict, at: int) -> bool:
+    """Whether the segment shows everything logged up to acceptance: it ends later, or at a head signed at
+    or after it (ADR D38). An older head could end before a revocation."""
+    from datetime import datetime
+    try:
+        if datetime.fromisoformat(last["at"].replace("Z", "+00:00")).timestamp() > at:
+            return True
+    except ValueError:
+        return False
+    return last["seq"] == head.get("count") and _int(head.get("at")) and head["at"] >= at
 
 
 def consistency(old_jws: Any, new_jws: Any, proof: Any, trust_keys: dict, trust_iss: str = TRUST_ISS) -> Report:
@@ -457,6 +506,7 @@ def consistency(old_jws: Any, new_jws: Any, proof: Any, trust_keys: dict, trust_
         old, new = tree_head(old_jws, trust_keys, trust_iss), tree_head(new_jws, trust_keys, trust_iss)
     except JWSError as e:
         rep.fail("checkpoint_invalid", str(e))
+        rep.answers = [verdicts.history_extends(None, None, False)]
         return rep
     try:
         if not isinstance(proof, dict) or proof.get("first") != old["tree_size"] or proof.get("second") != new["tree_size"] \
@@ -468,6 +518,7 @@ def consistency(old_jws: Any, new_jws: Any, proof: Any, trust_keys: dict, trust_
         rep.ok(f"the log of {new['tree_size']} entries extends the log of {old['tree_size']}")
     except (ValueError, TypeError) as e:
         rep.fail("consistency_invalid", str(e))
+    rep.answers = [verdicts.history_extends(old, new, not rep.failures)]
     return rep
 
 
@@ -490,17 +541,37 @@ def revoked_serials(entries: list[dict], serials: list[str], claims: dict, at: i
     return out
 
 
-def _print(rep: Report, success: str) -> int:
+def _print(rep: Report, success: str, form: str = "text", **about: Any) -> int:
+    if form == "json":
+        print(json.dumps({"report_version": 1, **about,
+                          "verification": {"valid": not rep.failures, "passed": rep.passed, "notes": rep.notes,
+                                           "failures": [{"type": k, "detail": d} for k, d in rep.failures]},
+                          "questions": [a.as_dict() for a in rep.answers]}, indent=2))
+        return 1 if rep.failures else 0
     for what in rep.passed:
         print(f"ok   {what}")
     for what in rep.notes:
         print(f"note {what}")
     for kind, detail in rep.failures:
         print(f"FAIL {kind}: {detail}")
-    if rep.failures:
-        return 1
-    print(f"ok   {success}")
-    return 0
+    if not rep.failures:
+        print(f"ok   {success}")
+    if rep.answers:
+        print("\nQuestions. Each answer covers only the claim as worded." if not rep.failures else
+              "\nQuestions. THE EVIDENCE FAILED VERIFICATION (see FAIL above); an answer uses only the parts that verified.")
+    for a in rep.answers:
+        print(f"{verdicts.TEXT[a.verdict]:<21}{a.question.claim} [{a.question.id}]")
+        shown = [f"{k} {json.dumps(v)}" for k, v in a.details.items() if v is not None]
+        print(f"{'':<21}why: {', '.join([*a.reasons, *shown])}; source: {a.question.source}")
+        for limit in a.question.limits:
+            print(f"{'':<21}limit: {limit}")
+    return 1 if rep.failures else 0
+
+
+def _unreadable(kind: str, e: Exception, form: str, answers: list[verdicts.Answer], **about: Any) -> int:
+    rep = Report(answers=answers)
+    rep.fail(kind, str(e))
+    return _print(rep, "", form, **about)
 
 
 def main_consistency(argv: list[str]) -> int:
@@ -510,14 +581,14 @@ def main_consistency(argv: list[str]) -> int:
     ap.add_argument("proof", help="JSON from GET /v1/audit/consistency")
     ap.add_argument("--trust-jwks", required=True)
     ap.add_argument("--trust-iss", default=TRUST_ISS)
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     a = ap.parse_args(argv)
     try:
         old, new = (Path(x).read_text(encoding="utf-8").strip() for x in (a.old, a.new))
         proof = json.loads(Path(a.proof).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
-        print(f"FAIL consistency_invalid: {e}")
-        return 1
-    return _print(consistency(old, new, proof, load_jwks(a.trust_jwks), a.trust_iss), "audit log consistent")
+        return _unreadable("consistency_invalid", e, a.format, [verdicts.history_extends(None, None, False)])
+    return _print(consistency(old, new, proof, load_jwks(a.trust_jwks), a.trust_iss), "audit log consistent", a.format)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -533,15 +604,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gateway-iss", default=GATEWAY_ISS)
     ap.add_argument("--bank-iss", default=BANK_ISS)
     ap.add_argument("--trust-iss", default=TRUST_ISS)
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     a = ap.parse_args(argv)
+    about = {"bundle_version": None, "payment_id": None, "accepted_at": None}
     try:
         bundle = decision_loads(Path(a.bundle).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        print(f"FAIL bundle_malformed: {e}")
-        return 1
+        return _unreadable("bundle_malformed", e, a.format, verdicts.answers(verdicts.Facts()), **about)
     rep = verify(bundle, Path(a.trust_bundle).read_text(encoding="utf-8"), load_jwks(a.gateway_jwks), load_jwks(a.bank_jwks), load_jwks(a.trust_jwks),
                  gateway_iss=a.gateway_iss, bank_iss=a.bank_iss, trust_iss=a.trust_iss)
-    return _print(rep, "evidence bundle verifies")
+    if rep.facts.version:
+        about = {"bundle_version": rep.facts.version, "payment_id": rep.facts.payment_id, "accepted_at": rep.facts.accepted_at}
+    return _print(rep, "evidence bundle verifies", a.format, **about)
 
 
 if __name__ == "__main__":
