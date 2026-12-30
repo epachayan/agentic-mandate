@@ -22,7 +22,7 @@ the same merge.
 | 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing | nobody |
 | 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | merged; full run passed; independent review pending | `feat/task-2-decision-evidence` | Codex wrote most of it, Claude Code finished it; the review of the result | Codex reviews |
 | 2 Decision evidence (D36), orchestrator | merged, reviewed | `feat/task-2-extraction-claim` | nothing | nobody |
-| 3 OWASP mapping | merged | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35` | recheck after task 2 | Codex |
+| 3 OWASP mapping | merged; rechecked after task 2 | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35`, `docs/recheck-after-d36` | recheck after task 4 | whoever finishes task 4 |
 | 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | ADR D38, then the code | Claude Code, then Codex reviews |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
 | 6 MCP server | needs the owner's go-ahead | | | owner |
