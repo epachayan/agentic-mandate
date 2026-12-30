@@ -47,8 +47,10 @@ trial of the monitor in a test cluster, and for keeping certificates (no token-b
 except the timestamps, which wait for the owner's choice of an authority.
 
 Final checks, 2026-12-30: on `9a75f45`, which holds every branch above, the full run passed (12 of 12 suites, live journey
-and both demos included), and lint, vulnerability scans, alert tests and the Kubernetes rendering were clean. Only this page has
-changed since. Repeat them if code changes.
+and both demos included), and lint, vulnerability scans, alert tests and the Kubernetes rendering were clean. Since then
+only documents, the CI configuration, the .NET SDK pin (`global.json`) and four lines of bank test code have changed. GitHub's
+own checks passed on `66f2121`, the end-to-end journey included; their first run had failed because the runner used .NET 11
+and an older Go 1.27 patch. Repeat the checks if code changes.
 The sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
 this merge.
 
