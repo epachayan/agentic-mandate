@@ -102,7 +102,7 @@ public sealed class DecisionEvidenceTests
         }
         var accepted = await Ask(valid);
         Assert.True(accepted.Allow && accepted.Trace is not null, "valid pinned result");
-        var sentInput = JsonDocument.Parse(seen).RootElement.GetProperty("input");
+        var sentInput = JsonElement.Parse(seen).GetProperty("input");
         Assert.Equal(accepted.Trace!.InputJson, CanonicalJson.Encode(sentInput), "stored input is the exact value sent");
         Assert.Equal(CanonicalJson.Hash(accepted.Trace.InputJson), accepted.Trace.InputHash, "input digest");
         Assert.Equal("d1", accepted.Trace.DecisionId, "returned decision id");
