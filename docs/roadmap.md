@@ -32,6 +32,7 @@ the same merge.
 | 7 External bank's signed answer (D40) | merged; nobody but its author has reviewed it | `feat/task-7-bank-response` | the review; a trial against a real bank's signatures | Codex reviews |
 | 7 Timestamps on tree heads | deferred ([draft](drafts/external-evidence.md)) | none | the owner chooses a timestamp authority | owner |
 | Refuse a log that ends before the payment was accepted (D38) | merged; nobody but its author has reviewed it | `fix/log-head-before-acceptance` | the review | Codex reviews |
+| Two faults that would have stopped a production deployment, both already on main: the orchestrator read its certificate only at start-up; the production settings had names no pod asked for | merged; nobody but their author has reviewed them | `fix/orchestrator-svid-reload`, `fix/production-config-names` | the review | Codex reviews |
 | 8 Hostile-custodian demo | merged; Codex has not reviewed it | `feat/task-8-hostile-custodian` | the review | Codex reviews |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
 | RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; owner decided to keep certificates | `docs/rfc8693-comparison` | nothing | nobody |
