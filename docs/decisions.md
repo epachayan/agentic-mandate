@@ -788,6 +788,8 @@ questions and their rules are in [contracts/evidence.md](../contracts/evidence.m
 
 The answers come from facts recorded where a check succeeded, not from the printed text or the failure
 names. A question is settled only when every fact it needs is present, signed and bound to this payment.
+Malformed amount and audit timestamps produce named failed checks and undetermined dependent answers,
+not a traceback without an answer.
 
 **Two rules that are stricter than the checks.**
 - The caller's SPIFFE ID in the bundle is the bank's unsigned record. A mismatch with the certificate fails

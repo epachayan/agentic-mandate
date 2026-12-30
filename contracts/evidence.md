@@ -99,7 +99,7 @@ release. No policy replay is required to verify version 3 integrity.
 
 | Failure | Check |
 |---|---|
-| `bundle_malformed` | the document has the fields above with the right types, `version` 1, 2 or 3 |
+| `bundle_malformed` | the document has the fields above with the right types, `version` 1, 2 or 3, and an amount readable as minor units |
 | `decision_evidence_missing` | version 3 lacks its object, a required member of it, or either signed receipt claim |
 | `decision_evidence_mismatch` | version downgrade of a new receipt; a value of the wrong type; wrong canonical digest, inventory, provenance, identity, input, accepting decision, commit check or extraction-claim shape |
 | `receipt_invalid` | ES256 signature against the bank agent JWKS, `typ` `mandate-receipt+jwt`, `iss`, `jti` equals `payment_id`, `status` one of settled, failed, rejected, unresolved; `resolved_by` is `operator` and comes with a non-empty `bank_reference`, neither appears without the other, and never on an unresolved receipt |
@@ -109,11 +109,11 @@ release. No policy replay is required to verify version 3 integrity.
 | `sub_mismatch` | the intent subject, the receipt `sub`, the assertion `sub` and the certificates' `sub` are one user |
 | `approval_mismatch` | the assertion `jti` equals the receipt `approval_jti` |
 | `delegation_mismatch` | the receipt's `delegation_serial` is the payment certificate's serial and its `accepted_at` equals the bundle's |
-| `certificate_invalid` | `delegation.md` section 6 (rules R1 to R11) at `accepted_at`, peer `peer_spiffe_id`, token sub the receipt `sub`, request `payments:initiate` for the intent's payee, currency and amount; revocation from the audit segment: a revoke entry before `accepted_at` by the serial of any certificate in the chain, by its `run_id`, `sub` or `workload` |
+| `certificate_invalid` | `delegation.md` section 6 (rules R1 to R11) at `accepted_at`, peer `peer_spiffe_id`, token sub the receipt `sub`, request `payments:initiate` for the intent's payee, currency and amount; revocation from the audit segment: a revoke entry before `accepted_at` by the serial of any certificate in the chain, by its `run_id`, `sub` or `workload`; a revoke time that cannot be read prevents this check |
 | `audit_chain_broken` | consecutive `seq`, each `prev_hash` equal to the previous `entry_hash`, each `entry_hash` recomputed (section 9) |
 | `checkpoint_invalid` | ES256 signature against the trust authority JWKS, `typ` `mandate-checkpoint+jwt`, `iss`; version 1: `count` equal to the last `seq`, `head_hash` equal to the last `entry_hash`; versions 2 and 3: a signed tree head (`tree_size` equal to `count`, `root_hash`) |
 | `inclusion_invalid` | versions 2 and 3: `inclusion.tree_size` equals the head's `tree_size`, `inclusion.leaf_index` equals the last `seq - 1`, and the path leads from that entry's leaf hash to `root_hash` (RFC 9162 2.1.3.2) |
-| `audit_segment_short` | versions 2 and 3: the last entry is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`); otherwise an entry logged before acceptance (a revocation) could have been left out |
+| `audit_segment_short` | versions 2 and 3: the last entry has a readable time and is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`); otherwise an entry logged before acceptance (a revocation) could have been left out |
 | `issuance_not_logged` | an `issue` or `renew` entry with outcome `ok` for the payment certificate's serial and for its parent's (a renewal issues a new run certificate, so after a long approval wait the parent's issuance is its `renew` entry) |
 
 Notes (printed as `note`, not failures; ADR D35):

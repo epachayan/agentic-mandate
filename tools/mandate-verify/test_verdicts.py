@@ -305,6 +305,26 @@ class VerdictTest(unittest.TestCase):
         for version in (1, 2, 3):  # nothing established
             self.assertEqual({a.verdict for a in verdicts.answers(verdicts.Facts(version=version))}, {UNDETERMINED})
 
+    def test_malformed_amount_and_audit_times_return_answers(self) -> None:
+        amount = self.w.bundle()
+        amount["intent"]["amount"] = "not-money"
+        got, kinds = self.ask(amount)
+        self.assertEqual(kinds, {"bundle_malformed"})
+        self.assertEqual({answer.verdict for answer in got.values()}, {UNDETERMINED})
+
+        last = self.w.bundle()
+        last["audit"]["entries"][-1]["at"] = "not-a-time"
+        got, kinds = self.ask(last)
+        self.assertIn("audit_chain_broken", kinds)
+        self.assertIn("audit_segment_short", kinds)
+        self.assertEqual(got["unrevoked_at_acceptance"].verdict, UNDETERMINED)
+
+        earlier = self.log(lambda specs: specs.insert(3, {**specs[3], "t": self.w.now - 1}))
+        earlier["audit"]["entries"][3]["at"] = "not-a-time"
+        got, kinds = self.ask(earlier)
+        self.assertIn("certificate_invalid", kinds)
+        self.assertEqual(got["delegated_authority"].verdict, UNDETERMINED)
+
     def test_version_1_is_answered_under_its_own_rules(self) -> None:
         from test_mandate_verify import World
         w = World()
