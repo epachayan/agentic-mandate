@@ -12,7 +12,7 @@ Tasks 1 and 2 touch the same bank, contract and verifier files, so they run one 
 The owner reviews after task 3. Every task follows AGENTS.md: negative tests, a mutation check per
 new rule, docs and contracts in the same commit. Sources are public material only.
 
-### Status (2026-12-29)
+### Status (2026-12-30)
 
 "Merged" means merged into `work/mandate-tasks`, not into main. Whoever merges a branch updates its row in
 the same merge.
@@ -21,7 +21,7 @@ the same merge.
 |---|---|---|---|---|
 | 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing | nobody |
 | 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | in progress | `feat/task-2-decision-evidence` | the code; then review | Codex, then Claude Code reviews |
-| 2 Decision evidence (D36), orchestrator | written, waiting for review | `feat/task-2-extraction-claim` | merge only together with the bank half, which must first accept `extraction_claim` | Codex reviews |
+| 2 Decision evidence (D36), orchestrator | reviewed, merged into the bank half's branch | `feat/task-2-extraction-claim` | reaches the shared branch with the bank half | Codex, with the row above |
 | 3 OWASP mapping | merged | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35` | recheck after task 2 | Codex |
 | 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | starts when task 2 is merged | Codex, then Claude Code reviews |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
