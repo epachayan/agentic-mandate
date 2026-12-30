@@ -50,6 +50,9 @@ deploy/compose/.state/
 secrets/
 kubeconfig*
 
+# Extracted by `make alerts`
+deploy/k8s/alerts/.rules.yaml
+
 # ---- Editors and OS ----------------------------------------------------------
 .vscode/
 .idea/

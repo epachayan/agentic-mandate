@@ -99,7 +99,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 
 | Tool | Version | Needed for |
 |---|---|---|
-| Go | 1.27.4+ (patched toolchain) | gateway, trust authority, shared Go |
+| Go | 1.27.5+ (patched toolchain) | gateway, trust authority, shared Go |
 | .NET SDK | 10 | bank agent |
 | Python | 3.12+ | orchestrator, contract tools, e2e driver |
 | OPA | 1.10.x | policy tests (`build.ps1` downloads it into `.tools/` if missing) |

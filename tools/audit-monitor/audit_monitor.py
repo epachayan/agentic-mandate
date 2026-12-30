@@ -58,7 +58,7 @@ class TamperError(MonitorError):
 
 
 class State:
-    """The last accepted head (head.jws), every accepted head (heads.log) and failures/."""
+    """The last accepted head (head.jws), the head at each accepted size (heads.log) and failures/."""
 
     def __init__(self, directory: Path) -> None:
         self.dir, self.head = directory, directory / "head.jws"
@@ -70,6 +70,35 @@ class State:
             raise MonitorError("state_missing", f"{self.head} does not exist: run init once; if it existed before, find out who removed it") from None
         except (OSError, UnicodeDecodeError) as e:
             raise MonitorError("state_unreadable", str(e)) from None
+
+    def anchor(self, keys: dict, iss: str) -> tuple[str, dict]:
+        """The head to compare with: head.jws, which must agree with the end of heads.log.
+
+        save() writes heads.log first, so a crash can leave head.jws exactly one entry behind; the newer
+        entry is then the anchor. Any other difference means that one of the files was put back or edited.
+        """
+        stored = self.load()
+        try:
+            lines = (self.dir / "heads.log").read_text(encoding="ascii").splitlines()
+        except FileNotFoundError:
+            lines = []
+        except (OSError, UnicodeDecodeError) as e:
+            raise MonitorError("state_unreadable", str(e)) from None
+        if not lines:
+            raise MonitorError("state_missing", "heads.log is missing or empty: find out who removed it")
+        try:
+            head = mv.tree_head(stored, keys, iss)
+            logged = [mv.tree_head(line, keys, iss) for line in lines[-2:]]
+        except mv.JWSError as e:
+            raise TamperError("state_invalid", f"a stored head does not verify: {e}") from None
+        # An unchanged log is signed again without a new entry, so compare the trees, not the tokens.
+        trees = [(h["tree_size"], h["root_hash"]) for h in logged]
+        tree = (head["tree_size"], head["root_hash"])
+        if tree == trees[-1]:
+            return stored, head
+        if tree == trees[0]:
+            return lines[-1], logged[-1]
+        raise TamperError("state_invalid", f"head.jws has {tree[0]} entries, but heads.log ends with {trees[-1][0]}")
 
     def initialised(self) -> bool:
         return self.head.exists() or (self.dir / "heads.log").exists()
@@ -122,11 +151,7 @@ def init(state: State, fetch: Fetch, keys: dict, iss: str, now: float, max_age: 
 
 
 def check(state: State, fetch: Fetch, keys: dict, iss: str, now: float, max_age: int) -> dict:
-    stored = state.load()
-    try:
-        old = mv.tree_head(stored, keys, iss)
-    except mv.JWSError as e:
-        raise TamperError("state_invalid", f"the stored head does not verify: {e}") from None
+    stored, old = state.anchor(keys, iss)
     seen: dict[str, bytes] = {"old.jws": stored.encode("ascii")}
 
     def recording(path: str) -> bytes:
