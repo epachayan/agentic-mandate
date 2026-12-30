@@ -60,7 +60,7 @@ Build the policy release after a reviewed Rego or data change with
 `python tools/build_policy_bundle.py` from the repository root. `--check` verifies the committed
 archive, inventory and bank pins; CI runs it. Set `Bank__ExpectedPolicyHash` and
 `Bank__ExpectedOpaVersion` from `policy/release/bank.env`, and mount
-`Bank__PolicyInventoryFile=/policy/inventory.json`. Drain old bank writers, apply migration 0005,
+`Bank__PolicyInventoryFile=/policy/inventory.json`. Drain old bank writers, apply the migrations (0004 to 0007, docs/operations.md),
 deploy the matching immutable bundle and pins together, then start new writers. Old payments keep
 their version 2 export; new payments need the version 3 record. With the external bank's response keys
 pinned (`Bank__VrpResponseJwksFile`, `Bank__VrpResponseIssuer`), its signed final answer is verified, kept and exported
@@ -75,7 +75,7 @@ Clean architecture; dependencies point inwards.
 | `Mandate.Bank.Domain` | `PaymentIntent`, `Payment` state machine and settlement snapshot, `Payee`, `MandateConsent`, policy records |
 | `Mandate.Bank.Application` | `PaymentService`, `SettlementProcessor`, `EvidenceService` (with the `ITrustAuthorityClient` port), events, ports, `BankTelemetry` |
 | `Mandate.Bank.Infrastructure` | Postgres store, OPA client, JWT approval verifier, JWS receipt signer, Open Banking VRP adapter, JetStream publisher, `SvidFiles`, `TrustAuthorityClient`; `Delegation/`: the verifier (`DelegationVerifier` split by concern: header, certificate reader, claims, patterns, one method per rule R1 to R11), the gate and the revocation cache |
-| `Mandate.Bank.Api` | host (`BankApp`, one `Add*` method per concern), `Options/`, `Endpoints/` (health, payments, evidence, registry, with `RequestContext`, `ProblemResults` and `PaymentRequestReader`), `Contracts/` (response DTOs), background workers |
+| `Mandate.Bank.Api` | host (`BankApp`, one `Add*` method per concern), `Options/`, `Endpoints/` (health, payments, reconciliation, evidence, registry, payment status for the MCP server (`StatusReaderOnly` keeps that identity to its two read routes, ADR D39), with `RequestContext`, `ProblemResults` and `PaymentRequestReader`), `Contracts/` (response DTOs), background workers |
 | `tests/Mandate.Bank.Tests` | domain, service, settlement, Postgres concurrency, real OPA, VRP adapter, HTTP, Go → .NET interop |
 
 Design details: `docs/design.md` §7.

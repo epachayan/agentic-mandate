@@ -72,7 +72,10 @@ flowchart LR
     gw[gateway]
     orch[orchestrator]
     bank[bank-agent]
+    trust[trust-authority]
+    mcp[mcp-server]
   end
+  other([Another agent, MCP client])
   meta[[WhatsApp Business Cloud API]]
   google[[Google OAuth + Gmail API]]
   llm[[LLM API]]
@@ -89,6 +92,11 @@ flowchart LR
   gw -.->|JWKS| idp
   bank -.->|JWKS| idp
   bank <-->|mTLS, private_key_jwt, signed requests| aspsp
+  orch -->|agent certificates| trust
+  gw & bank -.->|revocation list| trust
+  other -->|payment status only| mcp
+  mcp -.->|JWKS, token exchange| idp
+  mcp -->|read status| bank
 ```
 
 ### 2.2 Containers
@@ -113,6 +121,14 @@ flowchart TB
     bkbg[background: settlement worker,<br/>outbox relay]
     bkdb[(Postgres: bank)]
   end
+  subgraph trbox [trust-authority - Go]
+    trint[internal listener :8443<br/>SPIFFE mTLS, /v1 API]
+    trbg[background: outbox relay]
+    trdb[(Postgres: trust)]
+  end
+  subgraph mcbox [mcp-server - Python]
+    mcapi[public HTTP: /mcp and<br/>OAuth metadata, no database]
+  end
   nats{{NATS JetStream<br/>stream MANDATE}}
 
   gwbg -->|channel.inbound, approval.decided| nats
@@ -122,9 +138,14 @@ flowchart TB
   orgraph -->|mTLS + token| bkint
   bkint --> bkopa
   bkint -.->|mTLS: approval JWKS| gwint
+  orgraph -->|mTLS + token| trint
+  gwint & bkint -.->|mTLS: revocation list| trint
+  mcapi -->|mTLS + exchanged token| bkint
+  trbg -->|trust.revoked| nats
   gwpub & gwint & gwbg --- gwdb
   orapi & orcons & orgraph --- ordb
   bkint & bkbg --- bkdb
+  trint & trbg --- trdb
 ```
 
 ### 2.3 Responsibilities and secrets
@@ -134,6 +155,8 @@ flowchart TB
 | gateway | channels, Gmail connection, approval lifecycle | WhatsApp app secret + system token, Google client secret + users' Google refresh tokens (sealed), SMTP password, **approval signing key** | pay; read realm refresh tokens |
 | orchestrator | conversation, workflow state, account links, LLM calls | realm client key (`private_key_jwt`), users' realm refresh tokens (sealed), link-ticket HMAC key, LLM API key | sign approvals; touch Google or bank credentials |
 | bank-agent | payee/mandate registry, policy enforcement, execution, receipts | **receipt signing key**, Open Banking seal (signing) and transport certificates | prompt the user; sign approvals |
+| trust-authority | agent certificates, revocation, audit log (section 15) | **intermediate CA key**, checkpoint and revocation-list signing key | pay; sign approvals or receipts |
+| mcp-server | payment status for other agents (ADR D39) | its realm client key (`private_key_jwt`) | pay; reach the gateway or the trust authority; show account numbers |
 
 ### 2.4 Communication styles
 
@@ -144,6 +167,10 @@ flowchart TB
 | orchestrator → gateway / bank-agent | synchronous HTTPS, mTLS + bearer, idempotent | needs an answer to continue the workflow |
 | bank-agent → orchestrator | event (NATS) | settlement is asynchronous (seconds to hours) |
 | bank-agent → bank | HTTPS, FAPI-style | Open Banking standard |
+| orchestrator → trust-authority | synchronous HTTPS, mTLS + bearer, idempotent | a certificate is needed before the call it authorises |
+| trust-authority → bank-agent / gateway | event (NATS), and a signed list they fetch every 10 s | the event is fast; the list still works when events are lost |
+| another agent → mcp-server | MCP over HTTPS, OAuth bearer token for this server only | open standard; the token is exchanged, never passed on (ADR D39) |
+| mcp-server → bank-agent | synchronous HTTPS, mTLS + exchanged token, read only | the bank decides what this identity may read |
 
 ---
 
@@ -322,7 +349,7 @@ sequenceDiagram
   participant X as Bank VRP API
   participant N as NATS
   W->>DB: claim due payments (FOR UPDATE SKIP LOCKED, lease 2 min)
-  W->>DB: record the send (first_sent_at, version check); stop if the lease was lost
+  W->>DB: record the send (first_sent_at, version check), stop if the lease was lost
   W->>X: POST /domestic-vrps (x-idempotency-key = payment id, x-jws-signature)
   alt Settled
     X-->>W: AcceptedSettlementCompleted
@@ -919,6 +946,11 @@ erDiagram
     text resolved_by
     text bank_reference
     text resolution_key
+    text delegation_serial "with parent, header and peer: dispute evidence"
+    text approval_assertion
+    text creditor_identification "with scheme, name, initiation: settlement snapshot"
+    integer decision_evidence_version "with hash and json, required on insert (D36)"
+    text bank_response_body "with signature: the bank's signed answer (D40)"
     bigint version
   }
   idempotency_keys {
@@ -940,7 +972,7 @@ erDiagram
 Partial indexes: `payments_due (next_attempt_at) WHERE status IN ('accepted','submitted')`
 or unresolved with a bank payment id,
 `payments_spend (subject, mandate_id, created_at)` for limit checks, `payments_payee` for
-prior-payment counts, `outbox_unpublished (id) WHERE published_at IS NULL`.
+prior-payment counts, `payments_recent (subject, created_at DESC, id)` for the status reader's list (not partial, ADR D39), `outbox_unpublished (id) WHERE published_at IS NULL`.
 
 ---
 
@@ -993,18 +1025,29 @@ flowchart TB
       bkh --> bkc
       bkc --> bko
     end
+    subgraph trpod [trust-authority pod x2+, HPA on CPU]
+      trc[trust authority]
+    end
+    subgraph mcpod [mcp-server pod x2]
+      mch[spiffe-helper]
+      mcc[mcp-server]
+      mch --> mcc
+    end
+    mon[audit monitor<br/>CronJob, every 10 min]
     otel[otel-collector x2<br/>redact, tail sampling]
     jobs[migrate Jobs<br/>Argo CD PreSync]
   end
   spire[SPIRE server/agent<br/>+ csi.spiffe.io]
   nats[(NATS JetStream<br/>3 replicas)]
-  pg[(Managed Postgres<br/>3 databases)]
+  pg[(Managed Postgres<br/>4 databases)]
   kc[Keycloak HA]
   es[External Secrets / KMS]
-  spire -.-> gwc & orh & bkh
-  es -.->|projected secrets| gwpod & orpod & bkpod
-  gwc & orc & bkc --> nats & pg
-  gwc & orc & bkc --> otel
+  spire -.-> gwc & orh & bkh & trc & mch & mon
+  es -.->|projected secrets| gwpod & orpod & bkpod & trpod & mcpod
+  gwc & orc & bkc & trc --> nats & pg
+  gwc & orc & bkc & trc --> otel
+  mcc --> bkc
+  mon --> trc
 ```
 
 ### 11.2 Kubernetes resources
@@ -1012,7 +1055,7 @@ flowchart TB
 | Concern | Resource |
 |---|---|
 | Identity | `ClusterSPIFFEID` (spire-controller-manager): ID from namespace + service account; TTL 1 h |
-| Availability | ≥ 2-3 replicas, PDBs (`minAvailable` 2 / 1 / 2), zone topology spread, `maxUnavailable: 0` rollouts |
+| Availability | ≥ 2-3 replicas, PDBs (`minAvailable` 2 for gateway and bank-agent, 1 for orchestrator, trust-authority and mcp-server), zone topology spread, `maxUnavailable: 0` rollouts |
 | Scaling | HPA on CPU (gateway 65 %, bank-agent 60 %); KEDA `nats-jetstream` for the orchestrator (lag 20 inbound / 50 payments) |
 | Network | default-deny NetworkPolicy; explicit paths only; egress to public IPs on 443/587 (pin with an egress gateway) |
 | Hardening | non-root, read-only root filesystem, all capabilities dropped, seccomp RuntimeDefault, no service-account token mount |
@@ -1027,9 +1070,12 @@ flowchart LR
   pr[PR / push] --> pol[policy: opa fmt, check, test >= 95 %]
   pr --> gw[gateway: vet, race tests on Postgres + NATS]
   pr --> or[orchestrator: pytest on Postgres]
-  gw --> bk[bank-agent: tests on Postgres + real OPA<br/>verifies the gateway's assertion]
-  gw & bk --> ct[contracts: validate emitted events]
-  pol & or & ct --> e2e[e2e journey on real Keycloak, NATS, OPA]
+  pr --> tr[trust authority and libs/go:<br/>vet, race tests on Postgres]
+  pr --> mc[mcp-server: mypy, pytest]
+  pr --> sec[lint and security:<br/>linters, secret and vulnerability scans]
+  gw & tr --> bk[bank-agent: tests on Postgres + real OPA<br/>verifies the gateway's assertion and Go-issued certificates]
+  gw & tr & bk --> ct[contracts: validate emitted events]
+  pol & or & mc & ct --> e2e[e2e journey on real Keycloak, NATS, OPA]
   e2e --> img[images: buildx, SBOM, provenance,<br/>cosign keyless] 
 ```
 

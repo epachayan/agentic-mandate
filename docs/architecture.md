@@ -101,7 +101,7 @@ sequenceDiagram
 | Errors | RFC 9457 problem details | all HTTP APIs |
 | Idempotency | `Idempotency-Key` (IETF httpapi draft semantics) | approvals, payments, notifications |
 | Workflow durability | checkpoint per step, interrupts for humans/events | LangGraph + PostgresSaver |
-| Observability | OpenTelemetry traces + metrics (OTLP) | all three services, collector redacts PII |
+| Observability | OpenTelemetry traces + metrics (OTLP) | gateway, orchestrator, bank agent and trust authority; the MCP server has Prometheus metrics only; the collector redacts PII |
 | Supply chain | SLSA provenance, SBOM, keyless signing | buildx + cosign in CI |
 
 ## Reliability properties
@@ -130,6 +130,6 @@ sequenceDiagram
 * **Crash-safe workflows.** LangGraph checkpoints each step to Postgres (`durability="sync"`); a
   run waiting for a human or a bank survives restarts (tested by tearing down and rebuilding the
   process); per-run advisory locks serialise events for one run across replicas.
-* **Horizontal scale.** All three services are stateless; work is leased with
+* **Horizontal scale.** All five services keep their state outside the process; work is leased with
   `FOR UPDATE SKIP LOCKED` (outbox relays, settlement workers) or JetStream durable consumers
   (orchestrator, scaled by KEDA on consumer lag).

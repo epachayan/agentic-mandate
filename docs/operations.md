@@ -62,7 +62,7 @@ An uncertain retry uses the creditor and initiation snapshot captured at accepta
 that snapshot during reconciliation. Legacy rows without a snapshot still use the registry; if
 their payee is missing, restore the original registry record or reconcile them manually.
 
-### Policy release and migration 0005
+### Policy release and migration 0005 (ADR D36)
 
 Deploy the verifier that accepts evidence version 3 first. Pause new payment API traffic and
 drain old bank API and settlement writers before applying migration 0005. Existing rows remain
@@ -189,6 +189,7 @@ line `bank response signature: ...` with payments that stay open means wrong or 
 lost, they are polled again. Keep old keys for as long as evidence must be checked.
 
 Deploy the verifier that accepts evidence version 4 before the bank agent. Migration 0006 only adds nullable columns.
+Migration 0007 (ADR D39) only adds an index; writes to `payments` wait while it is built, so run it at a quiet time on a large table.
 
 ### Registering an MCP client (ADR D39)
 
@@ -207,7 +208,8 @@ affect reading.
 ### Database migrations
 Each service ships `migrate` as a command and a PreSync Job; migrations run under an advisory
 lock, are forward-only, and must be backward compatible with the running version (expand →
-deploy → contract).
+deploy → contract). The exceptions are the bank agent's 0004 and 0005, which need the old version stopped first:
+see "Deploying ADR D35" and "Policy release and migration 0005" above.
 
 ## Capacity notes
 

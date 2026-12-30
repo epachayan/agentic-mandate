@@ -41,8 +41,8 @@ layer is designed for: everything the orchestrator itself is allowed to do, it c
 
 The bank exports the bundle to the operator only (`GET /v1/payments/{id}/evidence?sub=`, with the
 trust-operator SVID and a `mandate-operator` token for `evidence:read`; ADR D27,
-`contracts/evidence.md`). It is version 3: it holds the policy decision that accepted the payment
-(ADR D36); the audit entries end shortly after the payment was
+`contracts/evidence.md`). It is version 4: it holds the policy decision that accepted the payment
+(ADR D36) and the external bank's own signed answer (ADR D40); the audit entries end shortly after the payment was
 accepted, and the last one is proven included in the trust authority's signed tree head (ADR D26).
 `tools/mandate-verify` checks it with only public material: the trust bundle and the three JWKS
 files. To run it by hand on the saved bundle:

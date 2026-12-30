@@ -6,7 +6,7 @@ residual risks behind several items are in [security.md](security.md) and
 
 ## Payment outcomes, decision evidence and mappings
 
-Requested by the repository owner on 2026-12-29. One branch per task, collected on the local
+Requested by the repository owner on 2026-12-29. One branch per task, collected on the
 integration branch `work/mandate-tasks`; nothing goes to main until all agreed tasks are done.
 Tasks 1 and 2 touch the same bank, contract and verifier files, so they run one after the other.
 The owner reviews after task 3. Every task follows AGENTS.md: negative tests, a mutation check per

@@ -33,7 +33,7 @@ docs/decisions.md (all ADRs), and CONTRIBUTING.md "Code structure and naming" (A
 - The structural refactor is complete (ADRs D28 and D29): shared libs/go, one layering and one
   naming glossary in every service, linters enforced in CI.
 - Current work: docs/roadmap.md, "Status". It says what is merged, on which branch the rest is and what it
-  waits for. Everything is collected on the local branch `work/mandate-tasks`; the owner approves one merge
+  waits for. Everything is collected on the branch `work/mandate-tasks`, also on GitHub; the owner approves one merge
   from it to main. Take items from the roadmap; do not invent requirements. Update the status row with your
   merge.
 
