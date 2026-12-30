@@ -83,7 +83,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 | [docs/decisions.md](docs/decisions.md) | Why it is built this way and what was traded away |
 | [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified, as of November 2026 ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf) of the original text) |
 | [docs/roadmap.md](docs/roadmap.md) | What comes next: standards alignment, operations, the public release checklist |
-| [docs/demo.md](docs/demo.md) | Rogue-agent containment demo: the script, what it proves and what it does not |
+| [docs/demo.md](docs/demo.md) | Rogue-agent and hostile-custodian demos: the scripts, what they prove and what they do not |
 | [docs/trust-layer/](docs/trust-layer/README.md) | Agent Trust Layer index: the report and the contracts |
 | [contracts/evidence.md](contracts/evidence.md) | The dispute evidence bundle and how [`tools/mandate-verify`](tools/mandate-verify) checks it offline |
 | [contracts/delegation.md](contracts/delegation.md) | Agent certificates, `Mandate-Delegation` header, verification rules R1 to R11 |

@@ -100,7 +100,7 @@ if [ "$mode" = --full ]; then
     mandate-e2e-runner:local bash tests/e2e/full.sh
 elif [ "$mode" = --demo ]; then
   ctr run --name mandate-e2e-runner --label io.mandate.e2e=true --network host mandate-e2e-runner:local \
-    bash -c "trap 'bash tests/e2e/stop.sh' EXIT; bash tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 python tests/e2e/journey.py && python tests/e2e/demo_rogue_agent.py"
+    bash -c "trap 'bash tests/e2e/stop.sh' EXIT; bash tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 python tests/e2e/journey.py && python tests/e2e/demo_rogue_agent.py && python tests/e2e/demo_hostile_custodian.py"
 else
   ctr run --name mandate-e2e-runner --label io.mandate.e2e=true --network host mandate-e2e-runner:local
 fi

@@ -67,7 +67,7 @@ alerts:
 
 # Rogue-agent containment demo (docs/demo.md): fresh stack, the bill is paid, then the attack.
 demo:
-	tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 $(PYTHON) tests/e2e/journey.py && $(PYTHON) tests/e2e/demo_rogue_agent.py; \
+	tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 $(PYTHON) tests/e2e/journey.py && $(PYTHON) tests/e2e/demo_rogue_agent.py && $(PYTHON) tests/e2e/demo_hostile_custodian.py; \
 	  s=$$?; tests/e2e/stop.sh; exit $$s
 
 contracts: delegation-vectors
