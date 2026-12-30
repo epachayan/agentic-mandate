@@ -25,6 +25,13 @@ kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/produ
 # or: kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production
 ```
 
+Needs Kubernetes 1.29 or later: the audit monitor's `spiffe-helper` is a native sidecar (an init container with
+`restartPolicy: Always`), which older clusters do not run beside the job. Also SPIRE with its controller manager and
+the SPIFFE CSI driver (trust domain `mandate.internal`), and a network plugin that enforces NetworkPolicies.
+
+An operator Job (kill switch, reconciliation, evidence export) runs in the `mandate` namespace with the service account
+`trust-operator` and the label `app.kubernetes.io/name: trust-operator`; its identity and its network access depend on both.
+
 What the manifests provide: SPIFFE identities per service account (`ClusterSPIFFEID`), PDBs and
 zone spreading, HPA on CPU (gateway, bank agent), KEDA on JetStream consumer lag (orchestrator),
 default-deny NetworkPolicies, restricted pod security (non-root, read-only root FS, no
