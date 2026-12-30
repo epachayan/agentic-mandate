@@ -30,7 +30,7 @@ the same merge.
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
 | 7 Timestamps, external bank response | needs the owner's go-ahead | | | owner |
 | 8 Hostile-custodian demo | needs the owner's go-ahead | | | owner |
-| Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | written, waiting for review | `fix/go-1.27.5` | review, then merge | Codex reviews |
+| Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
 | RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; recommends keeping certificates | `docs/rfc8693-comparison` | the owner's decision | owner |
 | README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing | nobody |
 
