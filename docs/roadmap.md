@@ -38,7 +38,10 @@ Before the one merge to main: every row above merged or deferred by the owner, a
 and `make audit` on `work/mandate-tasks`, and the owner's approval. The monitor has not run in a real
 Kubernetes cluster.
 
-Final checks before that merge: Claude Code runs them. Trying the monitor in a test cluster: owner. The
+Final checks, 2026-12-30: the full run passed on `23c115a` (all 11 suites); on the merged branch, which differs
+from it only in this page, `make lint`, `make audit` and `make alerts` were clean (their commands were run one by
+one) and the production overlay renders. Repeat them if anything but documentation changes. Still open:
+Codex's reviews of tasks 2 and 4, and the owner's approval. Trying the monitor in a test cluster: owner. The
 sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
 this merge and nobody has started them, except the RFC 8693 comparison.
 
