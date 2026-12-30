@@ -99,7 +99,7 @@ release. No policy replay is required to verify version 3 integrity.
 
 | Failure | Check |
 |---|---|
-| `bundle_malformed` | the document has the fields above with the right types, `version` 1, 2 or 3, and an amount readable as minor units |
+| `bundle_malformed` | the document has the fields above with the right types, `version` 1, 2 or 3, valid Unicode text, and an amount readable as minor units |
 | `decision_evidence_missing` | version 3 lacks its object, a required member of it, or either signed receipt claim |
 | `decision_evidence_mismatch` | version downgrade of a new receipt; a value of the wrong type; wrong canonical digest, inventory, provenance, identity, input, accepting decision, commit check or extraction-claim shape |
 | `receipt_invalid` | ES256 signature against the bank agent JWKS, `typ` `mandate-receipt+jwt`, `iss`, `jti` equals `payment_id`, `status` one of settled, failed, rejected, unresolved; `resolved_by` is `operator` and comes with a non-empty `bank_reference`, neither appears without the other, and never on an unresolved receipt |

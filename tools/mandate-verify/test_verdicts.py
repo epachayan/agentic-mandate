@@ -325,6 +325,34 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("certificate_invalid", kinds)
         self.assertEqual(got["delegated_authority"].verdict, UNDETERMINED)
 
+    def test_no_corrupted_member_stops_the_report(self) -> None:
+        """Every member of the bundle, and every signed receipt and approval claim, replaced in turn."""
+        base = self.w.bundle()
+
+        def paths(value: object, path: tuple = ()) -> list[tuple]:
+            children = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+            return [path, *(p for key, child in children for p in paths(child, (*path, key)))]
+
+        for path in paths(base)[1:]:
+            for bad in (None, "", "\ud800", [1], {"a": 1}):
+                broken = json.loads(json.dumps(base))
+                at = broken
+                for key in path[:-1]:
+                    at = at[key]
+                at[path[-1]] = bad
+                with self.subTest(path=path, bad=ascii(bad)):
+                    self.ask(broken)
+        for member, change in (("receipt", self.receipt), ("approval_assertion", self.approval)):
+            for claim in payload(base[member]):
+                for bad in ("", [1], {"a": 1}):
+                    with self.subTest(member=member, claim=claim, bad=bad):
+                        _, kinds = self.ask(change(self.w.bundle(), **{claim: bad}))
+                        if claim == "sub":
+                            self.assertIn("sub_mismatch", kinds)
+        lone = self.w.bundle()
+        lone["intent"]["payee_id"] = "\ud800"
+        self.assertEqual(self.ask(lone)[1], {"bundle_malformed"})
+
     def test_version_1_is_answered_under_its_own_rules(self) -> None:
         from test_mandate_verify import World
         w = World()

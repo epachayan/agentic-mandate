@@ -267,6 +267,10 @@ def _shape(b: Any) -> str | None:
     if sorted(b["intent"]) != sorted(INTENT_MEMBERS) or not all(isinstance(v, str) for v in b["intent"].values()):
         return "intent must have exactly the six string members"
     try:
+        json.dumps(b, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        return "text that is not valid Unicode, or nested too deeply"
+    try:
         amount_minor(b["intent"]["amount"])
     except (ValueError, OverflowError):
         return "intent amount is not readable as minor units"
@@ -450,9 +454,9 @@ def _check(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
         except ValueError:
             facts.revoked = None  # an entry's time is not readable
 
-    users = {intent["subject"]} | {c.get("sub") for c in (receipt, assertion) if c} | ({r.claims.get("sub")} if r.ok else set())
-    if len(users) != 1:
-        rep.fail("sub_mismatch", f"more than one user: {sorted(map(str, users))}")
+    users = [intent["subject"], *(c.get("sub") for c in (receipt, assertion) if c), *([r.claims.get("sub")] if r.ok else [])]
+    if any(user != intent["subject"] for user in users):  # a signed sub can be any JSON value
+        rep.fail("sub_mismatch", f"more than one user: {sorted(set(map(str, users)))}")
     return rep
 
 
