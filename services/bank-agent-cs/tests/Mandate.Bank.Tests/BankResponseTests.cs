@@ -44,7 +44,7 @@ public sealed class BankResponseTests
     }
 
     private static string Body(string status = "AcceptedSettlementCompleted", string e2e = "E2E123", string id = "vrp-1") =>
-        $$$"""{"Data":{"DomesticVRPId":"{{{id}}}","Status":"{{{status}}}","Instruction":{"EndToEndIdentification":"{{{e2e}}}"} } }""";
+        $$$"""{"Data":{"DomesticVRPId":"{{{id}}}","Status":"{{{status}}}","ConsentId":"vrp-1","Instruction":{"EndToEndIdentification":"{{{e2e}}}","InstructedAmount":{"Amount":"1450.00","Currency":"INR"},"CreditorAccount":{"SchemeName":"s","Identification":"i"} } } }""";
 
     private static OpenBankingVrpAdapter Adapter(string body, string? signature, bool required = false, HttpStatusCode code = HttpStatusCode.OK) =>
         new(new HttpClient(new StubHandler(req =>
@@ -71,6 +71,8 @@ public sealed class BankResponseTests
         }, OurKey, TimeProvider.System, NullLogger<OpenBankingVrpAdapter>.Instance);
 
     private static readonly BankInstruction Instruction = new("pay_abc", new CreditorSnapshot("s", "i", "n"), "{}", Fixtures.Intent(), "E2E123");
+
+    private static readonly ExpectedPayment Expected = new("E2E123", Fixtures.Intent(), Instruction.Creditor);
 
     private static Task<BankResult> Submit(OpenBankingVrpAdapter a) => a.SubmitAsync(Instruction, CancellationToken.None);
 
@@ -116,17 +118,86 @@ public sealed class BankResponseTests
         {
             await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => Submit(Adapter(text, signature)), name + " after a send");
         }
-        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(body, Sign(body, OtherKey)).GetStatusAsync("vrp-1", CancellationToken.None), "poll again");
-        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(body, Sign(body)).GetStatusAsync("vrp-2", CancellationToken.None), "answer about vrp-1");
+        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(body, Sign(body, OtherKey)).GetStatusAsync("vrp-1", Expected, CancellationToken.None), "poll again");
+        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(body, Sign(body)).GetStatusAsync("vrp-2", Expected, CancellationToken.None), "answer about vrp-1");
         await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => Submit(Adapter("{}", Sign("[]"), code: HttpStatusCode.BadRequest)), "a refusal with a wrong signature");
         await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => Submit(Adapter("{}", Sign("[]"), code: HttpStatusCode.TooManyRequests)), "so is 'try again'");
+    }
+
+    [Test]
+    public async Task A_genuine_answer_on_other_terms_leaves_the_outcome_unknown()
+    {
+        var good = Body();
+        Assert.Equal(BankOutcome.Settled, (await Adapter(good, Sign(good)).GetStatusAsync("vrp-1", Expected, CancellationToken.None)).Outcome, "the same terms");
+        var rewritten = good.Replace("1450.00", "1450.0000", StringComparison.Ordinal);
+        Assert.Equal(BankOutcome.Settled, (await Submit(Adapter(rewritten, Sign(rewritten)))).Outcome, "the same amount, written differently");
+        foreach (var (name, from, to) in new[]
+        {
+            ("end-to-end id", "\"E2E123\"", "\"E2E999\""),
+            ("consent", "\"ConsentId\":\"vrp-1\"", "\"ConsentId\":\"vrp-9\""),
+            ("no consent", "\"ConsentId\":\"vrp-1\",", ""),
+            ("amount", "1450.00", "1.00"),
+            ("amount that is no plain number", "1450.00", " 1450.00"),
+            ("no amount", "\"Amount\":\"1450.00\",", ""),
+            ("currency", "INR", "GBP"),
+            ("payee account", "\"Identification\":\"i\"", "\"Identification\":\"j\""),
+            ("payee account scheme", "\"SchemeName\":\"s\"", "\"SchemeName\":\"t\""),
+            ("no payee account", ",\"CreditorAccount\":{\"SchemeName\":\"s\",\"Identification\":\"i\"}", ""),
+        })
+        {
+            foreach (var status in new[] { "AcceptedSettlementCompleted", "Rejected", "Pending" })
+            {
+                var body = Body(status).Replace(from, to, StringComparison.Ordinal);
+                Assert.True(body != Body(status), name + " was changed");
+                await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => Submit(Adapter(body, Sign(body))), $"{name}, {status}, after a send");
+                await Assert.ThrowsAsync<BankTransientException>(() => Adapter(body, Sign(body)).GetStatusAsync("vrp-1", Expected, CancellationToken.None), $"{name}, {status}, on a poll");
+            }
+        }
+        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(good, Sign(good)).GetStatusAsync("vrp-1", Expected with { Creditor = null }, CancellationToken.None),
+            "a legacy payment whose payee is no longer known");
+    }
+
+    [Test]
+    public async Task A_poll_expects_the_payment_as_it_was_accepted()
+    {
+        var store = Fixtures.SeededStore();
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var svc = new PaymentService(store, store, new RegoMirrorPolicy(), new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);
+        var intent = Fixtures.Intent();
+        var p = (await svc.SubmitAsync(Fixtures.Caller, "run-1:pay", "run-1", intent, FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "run-1"), CancellationToken.None)).Payment!;
+        var bank = new ScriptedBank();
+        bank.Submits.Enqueue(_ => new BankResult(BankOutcome.Pending, "vrp-1", null));
+        bank.Polls.Enqueue(_ => new BankResult(BankOutcome.Settled, "vrp-1", null));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var signer = new JwsReceiptSigner(key.ExportPkcs8PrivateKeyPem(), "https://bank-agent.mandate.internal");
+        var processor = new SettlementProcessor(store, store, bank, signer, clock, new SettlementOptions(), NullLogger<SettlementProcessor>.Instance);
+        await processor.RunOnceAsync(10, CancellationToken.None);
+        var payee = (p.Subject, p.Intent.PayeeId);
+        store.Payees[payee] = store.Payees[payee] with { Identification = "CHANGED-SINCE" };
+        clock.Now += TimeSpan.FromMinutes(10);
+        await processor.RunOnceAsync(10, CancellationToken.None);
+        Assert.Equal(new ExpectedPayment(p.EndToEndId, p.Intent, p.Creditor), bank.Expected.Single(), "references, terms and the payee snapshot");
+        Assert.True(p.Creditor is not null && p.Creditor.Identification != "CHANGED-SINCE", "the account at acceptance");
+
+        // A payment from before the snapshot falls back to the registry, and to nothing when the payee is gone.
+        foreach (var known in new[] { true, false })
+        {
+            var legacy = p with { Status = PaymentStatus.Submitted, BankPaymentId = "vrp-1", Creditor = null, InitiationJson = null };
+            if (!known)
+            {
+                store.Payees.Remove(payee);
+            }
+            bank.Polls.Enqueue(_ => new BankResult(BankOutcome.Pending, "vrp-1", null));
+            await processor.ProcessAsync(legacy, CancellationToken.None);
+            Assert.Equal(known ? "CHANGED-SINCE" : null, bank.Expected[^1].Creditor?.Identification, known ? "registry account" : "no account");
+        }
     }
 
     [Test]
     public async Task A_missing_signature_is_no_answer_when_one_is_required()
     {
         await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => Submit(Adapter(Body(), null, required: true)), "submit");
-        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(Body(), null, required: true).GetStatusAsync("vrp-1", CancellationToken.None), "poll");
+        await Assert.ThrowsAsync<BankTransientException>(() => Adapter(Body(), null, required: true).GetStatusAsync("vrp-1", Expected, CancellationToken.None), "poll");
         Assert.True((await Submit(Adapter("{}", null, required: true, HttpStatusCode.BadRequest))).RequestRefused, "a refused request carries no payment to sign for");
     }
 

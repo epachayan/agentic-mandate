@@ -171,7 +171,7 @@ public sealed class VrpAdapterTests
         var (a4, _) = Adapter((_, _) => throw new TaskCanceledException("timeout"));
         await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => a4.SubmitAsync(Instruction(), CancellationToken.None), "timeout on submit is unknown");
         var (a5, _) = Adapter((_, _) => StubHandler.Json(HttpStatusCode.OK, """{"Data":{"DomesticVRPId":"v","Status":"Rejected","StatusReason":[{"StatusReasonCode":"U001"}]}}"""));
-        var polled = await a5.GetStatusAsync("v", CancellationToken.None);
+        var polled = await a5.GetStatusAsync("v", new ExpectedPayment("E2E123", Fixtures.Intent(), null), CancellationToken.None);
         Assert.True(polled.Outcome == BankOutcome.Rejected && polled.Reason == "U001", "status reason");
     }
 
@@ -181,7 +181,7 @@ public sealed class VrpAdapterTests
         foreach (var code in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound, HttpStatusCode.RequestTimeout, HttpStatusCode.Found })
         {
             var (a, _) = Adapter((_, _) => StubHandler.Json(code, "{}"));
-            await Assert.ThrowsAsync<BankTransientException>(() => a.GetStatusAsync("vrp-1", CancellationToken.None), $"{(int)code} on a status query is no outcome");
+            await Assert.ThrowsAsync<BankTransientException>(() => a.GetStatusAsync("vrp-1", new ExpectedPayment("E2E123", Fixtures.Intent(), null), CancellationToken.None), $"{(int)code} on a status query is no outcome");
         }
         foreach (var code in new[] { HttpStatusCode.RequestTimeout, HttpStatusCode.Accepted, HttpStatusCode.Found, HttpStatusCode.BadGateway })
         {

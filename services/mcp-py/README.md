@@ -34,7 +34,7 @@ error that names it.
 | `OIDC_ISSUER`, `OIDC_TOKEN_ENDPOINT`, `OIDC_JWKS_URL` | the Keycloak realm |
 | `CLIENT_AUTH`, `CLIENT_KEY_PEM`, `CLIENT_KEY_ID`, `CLIENT_SECRET` | how this server authenticates there; a secret is refused in production and staging |
 | `BANK_URL`, `BANK_SPIFFE_ID` | the bank agent (https in every environment) and the identity it must have |
-| `SVID_CERT_FILE`, `SVID_KEY_FILE`, `SVID_BUNDLE_FILE` | kept fresh by spiffe-helper and reloaded when they change |
+| `SVID_CERT_FILE`, `SVID_KEY_FILE`, `SVID_BUNDLE_FILE` | kept fresh by spiffe-helper and reloaded when they change; old connection pools close after in-flight reads finish |
 
 Registering a client: [docs/operations.md](../../docs/operations.md#registering-an-mcp-client-adr-d39).
 

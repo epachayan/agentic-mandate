@@ -105,7 +105,7 @@ As version 3, with `"version": 4` and the external bank's own answer about the p
 ```
 
 It is the final answer (`Data.Status` completed or `Rejected`) that the bank agent acted on, kept only after its
-signature verified. The format is the UK Open Banking Read/Write API v3.1 message signature: a detached JWS,
+signature verified and its references, consent, amount, currency and payee account matched the payment. The format is the UK Open Banking Read/Write API v3.1 message signature: a detached JWS,
 `PS256`, over the exact body, whose `crit` names exactly `http://openbanking.org.uk/iat`, `.../iss` and `.../tan`.
 
 - The bank's public keys and issuer must come from the bank or its directory, **not from Mandate**
@@ -165,7 +165,7 @@ the bundle's. The answers never change the exit code: 0 means that every check a
 | `issuance_in_history`: the supplied segment records both issuances | both entries are there | the authentic segment reaches acceptance and lacks one |
 | `decision_record`: the bank's signed record is a complete, consistent account of the accepting decision | from version 3, and every check on the record passes | the record matches the receipt's digest, but does not accept this payment or is inconsistent |
 | `recorded_paid`: the bank agent's receipt records this payment as paid | receipt status `settled`; `stated_by` says whether an operator recorded it | receipt status `failed` or `rejected` |
-| `bank_confirmed_paid`: the external bank signed that this payment, by its references, amount and currency, was completed | version 4, both `bank_response` checks on the signature and the payment pass, and the status is completed | the same, and the status is `Rejected` |
+| `bank_confirmed_paid`: the external bank signed that this payment, by its references, amount and currency, was completed | version 4, the bank's signature verifies, its references and terms match this payment, and the status is completed. The receipt's own `status` does not count: this is the bank's statement, and a receipt that says otherwise fails with `bank_response_mismatch` and leaves this answer as it is | the same, and the status is `Rejected` |
 | `bank_ledger_paid`: the money moved at the external bank | never | never |
 | `user_understood`: the user read and understood the amount and the payee | never | never |
 | `retained_history_extends` (consistency command): the newer log contains the whole older one | the consistency proof verifies | two signed heads of one size have different roots |

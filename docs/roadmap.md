@@ -25,15 +25,15 @@ the same merge.
 | 3 OWASP mapping | merged; rechecked after tasks 2 and 4 | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35`, `docs/recheck-after-d36` | nothing | nobody |
 | 4 Verdicts per question (D38) | merged, reviewed by both | `feat/task-4-verdicts`, `fix/task-4-review` | nothing | nobody |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
-| 6 MCP server, read-only (D39) | merged; nobody but its author has reviewed it | `feat/task-6-mcp-server` | the review; paying over MCP needs its own decision | Codex reviews |
+| 6 MCP server, read-only (D39) | merged, reviewed; Codex's connection-pool fix added | `feat/task-6-mcp-server`, `fix/final-review` | paying over MCP needs its own decision | nobody |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
-| 7 Monitor trial in a cluster | merged; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | review of the new policy | Codex reviews |
-| 7 External bank's signed answer (D40) | merged; nobody but its author has reviewed it | `feat/task-7-bank-response` | the review; a trial against a real bank's signatures | Codex reviews |
+| 7 Monitor trial in a cluster | merged, reviewed; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | nothing | nobody |
+| 7 External bank's signed answer (D40) | merged; Codex's review found that the live check ignored amount and payee, fixed by Claude Code | `feat/task-7-bank-response`, `fix/bank-response-terms` | a second look at that fix; a trial against a real bank's signatures | Codex, when available |
 | 7 Timestamps on tree heads | deferred ([draft](drafts/external-evidence.md)) | none | the owner chooses a timestamp authority | owner |
-| Refuse a log that ends before the payment was accepted (D38) | merged; nobody but its author has reviewed it | `fix/log-head-before-acceptance` | the review | Codex reviews |
-| Two faults that would have stopped a production deployment, both already on main: the orchestrator read its certificate only at start-up; the production settings had names no pod asked for | merged; nobody but their author has reviewed them | `fix/orchestrator-svid-reload`, `fix/production-config-names` | the review | Codex reviews |
-| 8 Hostile-custodian demo | merged; Codex has not reviewed it | `feat/task-8-hostile-custodian` | the review | Codex reviews |
+| Refuse a log that ends before the payment was accepted (D38) | merged, reviewed | `fix/log-head-before-acceptance` | nothing | nobody |
+| Two faults that would have stopped a production deployment, both already on main: the orchestrator read its certificate only at start-up; the production settings had names no pod asked for | merged, reviewed; Codex's connection-pool fix added | `fix/orchestrator-svid-reload`, `fix/production-config-names`, `fix/final-review` | nothing | nobody |
+| 8 Hostile-custodian demo | merged, reviewed | `feat/task-8-hostile-custodian` | nothing | nobody |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
 | RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; owner decided to keep certificates | `docs/rfc8693-comparison` | nothing | nobody |
 | README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing | nobody |
@@ -50,7 +50,9 @@ Final checks, 2026-12-30: on `9a75f45`, which holds every branch above, the full
 and both demos included), and lint, vulnerability scans, alert tests and the Kubernetes rendering were clean. Since then
 only documents, the CI configuration, the .NET SDK pin (`global.json`) and four lines of bank test code have changed. GitHub's
 own checks passed on `66f2121`, the end-to-end journey included; their first run had failed because the runner used .NET 11
-and an older Go 1.27 patch. Repeat the checks if code changes.
+and an older Go 1.27 patch. Codex's final review
+(2026-12-30, at `1973df7`) then led to code changes in the bank agent, the orchestrator and the MCP server
+(`fix/final-review`, `fix/bank-response-terms`), so these checks have to pass again before the merge to main.
 The sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
 this merge.
 
