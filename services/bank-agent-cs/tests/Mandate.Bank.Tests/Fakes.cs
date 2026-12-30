@@ -359,7 +359,13 @@ public sealed class ScriptedBank : IBankAdapter
         return Task.FromResult(Submits.Dequeue()(i));
     }
 
-    public Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct) => Task.FromResult(Polls.Dequeue()(bankPaymentId));
+    public List<ExpectedPayment> Expected { get; } = new();
+
+    public Task<BankResult> GetStatusAsync(string bankPaymentId, ExpectedPayment expected, CancellationToken ct)
+    {
+        Expected.Add(expected);
+        return Task.FromResult(Polls.Dequeue()(bankPaymentId));
+    }
 }
 
 public sealed class ManualClock(DateTimeOffset start) : TimeProvider

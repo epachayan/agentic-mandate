@@ -36,7 +36,7 @@ public sealed class LossyBank(ManualClock clock) : IBankAdapter
         return Reply(Requests) is { } ex ? throw ex : Task.FromResult(new BankResult(BankOutcome.Settled, known.Id, null));
     }
 
-    public Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct) => Task.FromResult(Poll!());
+    public Task<BankResult> GetStatusAsync(string bankPaymentId, ExpectedPayment expected, CancellationToken ct) => Task.FromResult(Poll!());
 }
 
 /// <summary>ADR D35: a payment that may have reached the bank is never failed or rejected without the bank's word.</summary>

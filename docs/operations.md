@@ -184,8 +184,10 @@ start-up refusals", ADR D33); a crash-looping pod after a config change usually 
 Get the bank's response signing keys and issuer from the bank or its directory, not from a response. Mount the JWKS
 and set `Bank__VrpResponseJwksFile` and `Bank__VrpResponseIssuer`. If the bank signs every answer, also set
 `Bank__VrpRequireSignedResponses=true`; try it in the bank's sandbox first, because an answer without a signature then
-leaves a payment open. The file is read at start-up: add a new key before the bank starts to use it, and restart. A log
-line `bank response signature: ...` with payments that stay open means wrong or outdated keys; the payments are not
+leaves a payment open. The same trial shows whether the bank returns the payee account and its scheme exactly as sent, which a
+signed answer must. The file is read at start-up: add a new key before the bank starts to use it, and restart. A log
+line `bank response signature: ...` with payments that stay open means wrong or outdated keys,
+and `signed bank response: ... is not this payment's` means other references or terms than we instructed: ask the bank. The payments are not
 lost, they are polled again. Keep old keys for as long as evidence must be checked.
 
 Deploy the verifier that accepts evidence version 4 before the bank agent. Migration 0006 only adds nullable columns.

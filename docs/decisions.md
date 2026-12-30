@@ -867,14 +867,16 @@ it fails. Public pages, read on 2026-12-30. Not tried against a real bank.
 
 1. *Pinned keys.* `Bank:VrpResponseJwksFile` and `Bank:VrpResponseIssuer` hold the bank's response keys and issuer, put
    there by an operator. Nothing is fetched from an address in a response. Unusable keys stop start-up.
-2. *A wrong signature is no answer.* So is a genuine answer about another payment. After a send the outcome is then unknown
+2. *A wrong signature is no answer.* So is a genuine answer about another payment, or one whose consent, amount, currency
+   or payee account differs from what was instructed, after a send and on every status query. After a send the outcome is then unknown
    (ADR D35), never settled, rejected or "not processed".
 3. *No signature:* the answer is used as before, but is no evidence. `Bank:VrpRequireSignedResponses=true` makes it no
    answer. A 4xx refusal without a signature is still accepted then, because it describes no payment.
 4. *The final answer is stored with its signature, byte for byte,* and exported in evidence version 4. C2SP checkpoints,
    for which version 4 was reserved, take the next number.
 5. *A new question, `bank_confirmed_paid`.* `bank_ledger_paid` stays unanswerable: a signed statement is not the ledger. A
-   receipt that differs from the bank's signed status fails the check.
+   receipt that differs from the bank's signed status fails the check, and this question still gives the bank's
+   statement: it exists to contradict a lying receipt, so it cannot depend on that receipt's status.
 
 **Cost.** A version 4 bundle holds account numbers. It can be exported by an operator only (ADR D27).
 
@@ -882,6 +884,10 @@ it fails. Public pages, read on 2026-12-30. Not tried against a real bank.
 registry's account for a payee id: the check compares the masked account that the user approved, so without an approval
 it only shows which account the bank says it paid. Whoever pins the wrong keys believes the wrong bank. If a bank
 changes its keys before the file is updated, payments become unresolved, not failed.
+
+A bank that rewrites the account number or its scheme in its answer leaves its payments unresolved; try its sandbox first.
+A repeated genuine answer about the same payment is accepted: the signature time is not compared with a clock.
+An unsigned answer is used without comparing its terms, as before.
 
 **Rejected.** Binding the answer into the receipt: it would expose a dropped answer only when the attacker lacks the
 receipt key, and it changes the receipt contract. Reading keys from the bank's site at run time: an address in a response,

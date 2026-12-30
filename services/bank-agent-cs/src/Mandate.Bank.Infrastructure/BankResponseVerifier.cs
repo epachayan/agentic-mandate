@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Mandate.Bank.Application;
 using Mandate.Bank.Domain;
 using Base64Url = System.Buffers.Text.Base64Url;
 
@@ -101,9 +102,13 @@ public sealed partial class BankResponseVerifier
             : "bad signature";
     }
 
-    /// <summary>Why a verified answer cannot be used: it must name this payment, by the end-to-end id we sent or the
-    /// bank's own id. A genuine answer about another payment says nothing about this one.</summary>
-    public static string? AboutAnother(SignedBankResponse response, string? endToEndId, string? bankPaymentId)
+    [GeneratedRegex(@"\A[0-9]{1,13}(\.[0-9]{1,5})?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Amount();
+
+    /// <summary>Why a verified answer cannot be used: it must name this payment, by the end-to-end id we sent and the
+    /// bank's own id, and state the consent, amount, currency and payee account we instructed. A genuine answer about
+    /// another payment, or about other terms, says nothing about this one.</summary>
+    public static string? AboutAnother(SignedBankResponse response, ExpectedPayment expected, string? bankPaymentId)
     {
         try
         {
@@ -114,9 +119,32 @@ public sealed partial class BankResponseVerifier
             {
                 return "DomesticVRPId is not this payment's";
             }
-            return endToEndId is not null && data.GetProperty("Instruction").GetProperty("EndToEndIdentification").GetString() != endToEndId
-                ? "EndToEndIdentification is not this payment's"
-                : null;
+            if (expected.Creditor is not { } creditor)
+            {
+                return "the payee account of this payment is not known";
+            }
+            var instruction = data.GetProperty("Instruction");
+            var instructed = instruction.GetProperty("InstructedAmount");
+            var account = instruction.GetProperty("CreditorAccount");
+            foreach (var (name, theirs, ours) in new[]
+            {
+                ("EndToEndIdentification", instruction.GetProperty("EndToEndIdentification").GetString(), expected.EndToEndId),
+                ("ConsentId", data.GetProperty("ConsentId").GetString(), expected.Intent.MandateId),
+                ("Currency", instructed.GetProperty("Currency").GetString(), expected.Intent.Currency),
+                ("CreditorAccount.SchemeName", account.GetProperty("SchemeName").GetString(), creditor.SchemeName),
+                ("CreditorAccount.Identification", account.GetProperty("Identification").GetString(), creditor.Identification),
+            })
+            {
+                if (theirs != ours)
+                {
+                    return name + " is not this payment's";
+                }
+            }
+            // Compared as a number: a bank may write 1450.00 with other decimals.
+            var amount = instructed.GetProperty("Amount").GetString() ?? "";
+            return Amount().IsMatch(amount) && decimal.Parse(amount, CultureInfo.InvariantCulture) == decimal.Parse(expected.Intent.Amount, CultureInfo.InvariantCulture)
+                ? null
+                : "Amount is not this payment's";
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {

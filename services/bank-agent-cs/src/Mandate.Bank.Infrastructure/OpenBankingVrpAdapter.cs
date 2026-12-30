@@ -93,17 +93,17 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         };
         req.Headers.Add("x-idempotency-key", i.IdempotencyKey);
         req.Headers.Add("x-jws-signature", DetachedSignature(payload));
-        return await SendAsync(req, sent: true, ct, i.SendBefore, endToEndId: i.EndToEndId);
+        return await SendAsync(req, sent: true, new ExpectedPayment(i.EndToEndId, i.Intent, i.Creditor), null, i.SendBefore, ct);
     }
 
-    public async Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct)
+    public async Task<BankResult> GetStatusAsync(string bankPaymentId, ExpectedPayment expected, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(options.ApiBase, "domestic-vrps/" + Uri.EscapeDataString(bankPaymentId)));
-        return await SendAsync(req, sent: false, ct, bankPaymentId: bankPaymentId);
+        return await SendAsync(req, sent: false, expected, bankPaymentId, null, ct);
     }
 
-    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, CancellationToken ct, DateTimeOffset? sendBefore = null,
-        string? endToEndId = null, string? bankPaymentId = null)
+    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, ExpectedPayment expected,
+        string? bankPaymentId, DateTimeOffset? sendBefore, CancellationToken ct)
     {
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
         req.Headers.Add("x-fapi-interaction-id", Guid.NewGuid().ToString());
@@ -137,7 +137,7 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
-            var signed = await SignedAsync(resp, sent, endToEndId, bankPaymentId, ct);
+            var signed = await SignedAsync(resp, sent, expected, bankPaymentId, ct);
             switch (resp.StatusCode)
             {
                 case HttpStatusCode.Created or HttpStatusCode.OK:
@@ -190,8 +190,9 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
     }
 
     /// <summary>The verified signed answer, or null when there is none to verify. A wrong signature, an answer about
-    /// another payment, or a missing signature where one is required leaves the outcome unknown (ADR D40).</summary>
-    private async Task<SignedBankResponse?> SignedAsync(HttpResponseMessage resp, bool sent, string? endToEndId, string? bankPaymentId, CancellationToken ct)
+    /// another payment or on other terms, or a missing signature where one is required leaves the outcome unknown (ADR D40).</summary>
+    private async Task<SignedBankResponse?> SignedAsync(HttpResponseMessage resp, bool sent, ExpectedPayment expected, string? bankPaymentId,
+        CancellationToken ct)
     {
         if (options.Responses is null)
         {
@@ -207,7 +208,7 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         {
             throw NoAnswer("bank response signature: " + refusal);
         }
-        return accepted && BankResponseVerifier.AboutAnother(signed, endToEndId, bankPaymentId) is { } why
+        return accepted && BankResponseVerifier.AboutAnother(signed, expected, bankPaymentId) is { } why
             ? throw NoAnswer("signed bank response: " + why)
             : signed;
 

@@ -147,6 +147,10 @@ public sealed record BankInstruction(
     }
 }
 
+/// <summary>The payment that a signed answer from the bank must describe (ADR D40).</summary>
+/// <param name="Creditor">Null only for a legacy payment whose payee is no longer known; no signed answer can then be matched.</param>
+public sealed record ExpectedPayment(string EndToEndId, PaymentIntent Intent, CreditorSnapshot? Creditor);
+
 public enum BankOutcome
 {
     Settled,
@@ -173,5 +177,5 @@ public sealed class BankOutcomeUnknownException(string message, Exception? inner
 public interface IBankAdapter
 {
     Task<BankResult> SubmitAsync(BankInstruction i, CancellationToken ct);
-    Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct);
+    Task<BankResult> GetStatusAsync(string bankPaymentId, ExpectedPayment expected, CancellationToken ct);
 }
