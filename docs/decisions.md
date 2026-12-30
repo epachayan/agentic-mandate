@@ -774,7 +774,8 @@ questions and their rules are in [contracts/evidence.md](../contracts/evidence.m
    ledger agrees.
 2. *Only signed statements contradict.* Missing, altered or unverifiable evidence gives cannot be
    determined, and the check still fails. An unrecognized signed approval decision is not an express
-   rejection; it leaves the approval question undetermined.
+   rejection; it leaves the approval question undetermined. A signed rejection also needs the
+   binding and time fields before it can contradict approval at acceptance.
 3. *Exit codes do not change.* 0 means that every check passed, whatever the answers are. A bundle that
    failed before still fails, with the same failures.
 4. *Two questions are always shown and never answered:* whether the money moved at the bank, and whether
