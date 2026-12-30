@@ -25,11 +25,11 @@ the same merge.
 | 3 OWASP mapping | merged; rechecked after tasks 2 and 4 | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35`, `docs/recheck-after-d36` | nothing | nobody |
 | 4 Verdicts per question (D38) | merged, reviewed by both | `feat/task-4-verdicts`, `fix/task-4-review` | nothing | nobody |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
-| 6 MCP server | approved 2026-12-30, not started | | design, then code | Claude Code |
+| 6 MCP server | design proposed ([draft](drafts/mcp-server.md)), no code | `docs/tasks-6-7-designs` | three questions in the draft | owner; Codex reviews the draft |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
 | 7 Monitor trial in a cluster | merged; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | review of the new policy | Codex reviews |
-| 7 Timestamps, external bank response | approved 2026-12-30, not started | | design, then code | Claude Code |
+| 7 Timestamps, external bank response | design proposed ([draft](drafts/external-evidence.md)), no code | `docs/tasks-6-7-designs` | four questions in the draft | owner; Codex reviews the draft |
 | 8 Hostile-custodian demo | merged; Codex has not reviewed it | `feat/task-8-hostile-custodian` | the review | Codex reviews |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
 | RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; owner decided to keep certificates | `docs/rfc8693-comparison` | nothing | nobody |
@@ -41,7 +41,11 @@ and `make audit` on `work/mandate-tasks`, and the owner's approval.
 Reviews, 2026-12-30: Codex reviewed tasks 2 and 4 and Claude Code reviewed Codex's fixes, adding one (no
 corrupted bundle stops mandate-verify). The owner then gave the go-ahead for tasks 6, 8 and the rest of 7, for a
 trial of the monitor in a test cluster, and for keeping certificates (no token-based delegation). The merge to main
-waits for them. The full run on `23c115a` passed before the review fixes; it has to be repeated on the final branch.
+waits for them, unless the owner decides to merge first and do 6 and 7 afterwards.
+
+Final checks, 2026-12-30: on `c5040d9`, which holds everything merged except the two design drafts, the full run passed
+(11 of 11 suites, no bank test skipped), and lint, vulnerability scans and alert tests were clean. Repeat them if code
+changes.
 The sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
 this merge.
 
