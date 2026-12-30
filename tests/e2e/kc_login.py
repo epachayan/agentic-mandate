@@ -36,7 +36,7 @@ def follow_login(start_url: str, username: str, password: str, stop_prefix: str)
             consent = re.search(r'<form[^>]+action="([^"]+/consent[^"]*)"', r.text)
             if consent:  # a client that needs the user's consent
                 hidden = re.search(r'name="code"[^>]*value="([^"]*)"', r.text)
-                r = c.post(html.unescape(consent.group(1)), data={"code": html.unescape(hidden.group(1)) if hidden else "", "accept": "Yes"}, headers=cookie())
+                r = c.post(urljoin(url, html.unescape(consent.group(1))), data={"code": html.unescape(hidden.group(1)) if hidden else "", "accept": "Yes"}, headers=cookie())
                 keep(r)
                 if not r.is_redirect:
                     raise RuntimeError(f"consent failed: HTTP {r.status_code}")
