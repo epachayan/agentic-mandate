@@ -148,7 +148,7 @@ public sealed record BankInstruction(
 }
 
 /// <summary>The payment that a signed answer from the bank must describe (ADR D40).</summary>
-/// <param name="Creditor">Null only for a legacy payment whose payee is no longer known; no signed answer can then be matched.</param>
+/// <param name="Creditor">The account as accepted. Null only for a legacy payment that saved none; no signed answer can then be matched.</param>
 public sealed record ExpectedPayment(string EndToEndId, PaymentIntent Intent, CreditorSnapshot? Creditor);
 
 public enum BankOutcome

@@ -29,7 +29,7 @@ the same merge.
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
 | 7 Monitor trial in a cluster | merged, reviewed; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | nothing | nobody |
-| 7 External bank's signed answer (D40) | merged; Codex's review found that the live check ignored amount and payee, fixed by Claude Code | `feat/task-7-bank-response`, `fix/bank-response-terms` | a second look at that fix; a trial against a real bank's signatures | Codex, when available |
+| 7 External bank's signed answer (D40) | merged, reviewed; Codex's reviews found that the live check ignored amount and payee, and then an unsafe fallback for old payments; both fixed | `feat/task-7-bank-response`, `fix/bank-response-terms`, `fix/bank-terms-review` | a trial against a real bank's signatures | owner, before real use |
 | 7 Timestamps on tree heads | deferred ([draft](drafts/external-evidence.md)) | none | the owner chooses a timestamp authority | owner |
 | Refuse a log that ends before the payment was accepted (D38) | merged, reviewed | `fix/log-head-before-acceptance` | nothing | nobody |
 | Two faults that would have stopped a production deployment, both already on main: the orchestrator read its certificate only at start-up; the production settings had names no pod asked for | merged, reviewed; Codex's connection-pool fix added | `fix/orchestrator-svid-reload`, `fix/production-config-names`, `fix/final-review` | nothing | nobody |
@@ -52,7 +52,9 @@ only documents, the CI configuration, the .NET SDK pin (`global.json`) and four 
 own checks passed on `66f2121`, the end-to-end journey included; their first run had failed because the runner used .NET 11
 and an older Go 1.27 patch. Codex's final review
 (2026-12-30, at `1973df7`) then led to code changes in the bank agent, the orchestrator and the MCP server
-(`fix/final-review`, `fix/bank-response-terms`), so these checks have to pass again before the merge to main.
+(`fix/final-review`, `fix/bank-response-terms`). The full run and GitHub's checks passed again on `865e93f`. After that only the
+registry fallback for old payments was removed (`fix/bank-terms-review`). GitHub's checks have to pass on the last commit
+before the merge to main.
 The sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
 this merge.
 
