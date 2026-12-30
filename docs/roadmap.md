@@ -23,27 +23,27 @@ the same merge.
 | 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | merged, reviewed by both | `feat/task-2-decision-evidence`, `fix/task-2-review` | nothing | nobody |
 | 2 Decision evidence (D36), orchestrator | merged, reviewed | `feat/task-2-extraction-claim` | nothing | nobody |
 | 3 OWASP mapping | merged; rechecked after tasks 2 and 4 | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35`, `docs/recheck-after-d36` | nothing | nobody |
-| 4 Verdicts per question (D38) | merged; full run passed; independent review pending | `feat/task-4-verdicts` | the review; Codex designed it, Claude Code wrote it | Codex reviews |
+| 4 Verdicts per question (D38) | merged, reviewed by both | `feat/task-4-verdicts`, `fix/task-4-review` | nothing | nobody |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
-| 6 MCP server | needs the owner's go-ahead | | | owner |
+| 6 MCP server | approved 2026-12-30, not started | | design, then code | Claude Code |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
-| 7 Timestamps, external bank response | needs the owner's go-ahead | | | owner |
-| 8 Hostile-custodian demo | needs the owner's go-ahead | | | owner |
+| 7 Timestamps, external bank response | approved 2026-12-30, not started | | design, then code | Claude Code |
+| 8 Hostile-custodian demo | approved 2026-12-30, not started | | design, then code | Claude Code |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
-| RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; recommends keeping certificates | `docs/rfc8693-comparison` | the owner's decision | owner |
+| RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; owner decided to keep certificates | `docs/rfc8693-comparison` | nothing | nobody |
 | README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing | nobody |
 
 Before the one merge to main: every row above merged or deferred by the owner, a full run and `make lint`
 and `make audit` on `work/mandate-tasks`, and the owner's approval. The monitor has not run in a real
 Kubernetes cluster.
 
-Final checks, 2026-12-30: the full run passed on `23c115a` (all 11 suites); on the merged branch, which differs
-from it only in this page, `make lint`, `make audit` and `make alerts` were clean (their commands were run one by
-one) and the production overlay renders. Repeat them if anything but documentation changes. Still open:
-Codex's reviews of tasks 2 and 4, and the owner's approval. Trying the monitor in a test cluster: owner. The
-sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
-this merge and nobody has started them, except the RFC 8693 comparison.
+Reviews, 2026-12-30: Codex reviewed tasks 2 and 4 and Claude Code reviewed Codex's fixes, adding one (no
+corrupted bundle stops mandate-verify). The owner then gave the go-ahead for tasks 6, 8 and the rest of 7, for a
+trial of the monitor in a test cluster, and for keeping certificates (no token-based delegation). The merge to main
+waits for them. The full run on `23c115a` passed before the review fixes; it has to be repeated on the final branch.
+The sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
+this merge.
 
 ### Now
 
@@ -60,7 +60,7 @@ this merge and nobody has started them, except the RFC 8693 comparison.
 | 4 | Verdicts per dispute question in mandate-verify: settled, contradicted or cannot be determined | named pass or fail checks do not say which question they answer, or when the evidence is silent | a test bundle exists for each verdict; existing failures still fail |
 | 5 | AP2 mapping, design note only (`docs/ap2-mapping.md`) | show how approval, delegation and receipt relate to a public agent payment protocol | the note lists matches, gaps and a recommendation with links, covers how each handles an unknown outcome and what RFC 9396 would add; no code |
 
-### Later (each needs the owner's go-ahead)
+### Later (go-ahead given on 2026-12-30)
 
 | Task | Item | Why | Done when |
 |---|---|---|---|

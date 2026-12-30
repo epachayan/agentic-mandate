@@ -266,6 +266,14 @@ def _shape(b: Any) -> str | None:
         return "approval_assertion must be a string or null"
     if sorted(b["intent"]) != sorted(INTENT_MEMBERS) or not all(isinstance(v, str) for v in b["intent"].values()):
         return "intent must have exactly the six string members"
+    try:
+        json.dumps(b, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        return "text that is not valid Unicode, or nested too deeply"
+    try:
+        amount_minor(b["intent"]["amount"])
+    except (ValueError, OverflowError):
+        return "intent amount is not readable as minor units"
     a = b["audit"]
     if not isinstance(a.get("entries"), list) or not a["entries"] or not isinstance(a.get("checkpoint"), str):
         return "audit needs entries and a checkpoint"
@@ -422,7 +430,11 @@ def _check(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
                               {"scope": "payments:initiate", "payment": {"payee_id": intent["payee_id"], "currency": intent["currency"],
                                                                          "amount_minor": amount_minor(intent["amount"])}})
     if r.ok:
-        revoked = revoked_serials(entries, serials, r.claims, at)
+        try:
+            revoked = revoked_serials(entries, serials, r.claims, at)
+        except (ValueError, OverflowError) as error:
+            rep.fail("certificate_invalid", "revocation time is unreadable: " + str(error))
+            return rep
         if revoked:
             r = delegation_ref.verify(b["delegation"], trust_bundle_pem, at, {"serials": sorted(revoked), "issued_at": at}, b["peer_spiffe_id"],
                                       receipt.get("sub", intent["subject"]),
@@ -442,9 +454,9 @@ def _check(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
         except ValueError:
             facts.revoked = None  # an entry's time is not readable
 
-    users = {intent["subject"]} | {c.get("sub") for c in (receipt, assertion) if c} | ({r.claims.get("sub")} if r.ok else set())
-    if len(users) != 1:
-        rep.fail("sub_mismatch", f"more than one user: {sorted(map(str, users))}")
+    users = [intent["subject"], *(c.get("sub") for c in (receipt, assertion) if c), *([r.claims.get("sub")] if r.ok else [])]
+    if any(user != intent["subject"] for user in users):  # a signed sub can be any JSON value
+        rep.fail("sub_mismatch", f"more than one user: {sorted(set(map(str, users)))}")
     return rep
 
 
@@ -481,7 +493,11 @@ def audit_v2(b: dict, entries: list[dict], trust_keys: dict, trust_iss: str, rep
         rep.fail("inclusion_invalid", f"seq {last['seq']} is not proven included in the tree head of {cp['tree_size']} entries")
         return None
     rep.ok(f"audit seq {last['seq']} included in the signed tree head")
-    last_at = datetime.fromisoformat(last["at"].replace("Z", "+00:00")).timestamp()
+    try:
+        last_at = datetime.fromisoformat(last["at"].replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError):
+        rep.fail("audit_segment_short", "last audit entry has an unreadable time")
+        return cp
     if last_at <= b["accepted_at"] + PROOF_MARGIN and last["seq"] != cp["tree_size"]:
         rep.fail("audit_segment_short", f"the segment ends at seq {last['seq']}, before accepted_at + {PROOF_MARGIN} s and not at the head")
     return cp

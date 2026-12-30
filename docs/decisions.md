@@ -773,7 +773,9 @@ questions and their rules are in [contracts/evidence.md](../contracts/evidence.m
 1. *Settled means that the evidence proves the stated claim.* It does not mean that the external bank's
    ledger agrees.
 2. *Only signed statements contradict.* Missing, altered or unverifiable evidence gives cannot be
-   determined, and the check still fails.
+   determined, and the check still fails. An unrecognized signed approval decision is not an express
+   rejection; it leaves the approval question undetermined. A signed rejection also needs the
+   binding and a non-reversed time interval before it can contradict approval at acceptance.
 3. *Exit codes do not change.* 0 means that every check passed, whatever the answers are. A bundle that
    failed before still fails, with the same failures.
 4. *Two questions are always shown and never answered:* whether the money moved at the bank, and whether
@@ -786,6 +788,8 @@ questions and their rules are in [contracts/evidence.md](../contracts/evidence.m
 
 The answers come from facts recorded where a check succeeded, not from the printed text or the failure
 names. A question is settled only when every fact it needs is present, signed and bound to this payment.
+Malformed amount and audit timestamps produce named failed checks and undetermined dependent answers,
+not a traceback without an answer.
 
 **Two rules that are stricter than the checks.**
 - The caller's SPIFFE ID in the bundle is the bank's unsigned record. A mismatch with the certificate fails

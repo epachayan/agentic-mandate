@@ -71,7 +71,7 @@ class Answer:
 
 RECORDS_BOUND = Question(
     "records_bound", "The signed records in this bundle are about this payment, intent, user, acceptance time and delegation",
-    "the bank agent, the gateway and the trust authority, each by its own signature",
+    "the bank agent and trust authority, each by its own signature; the gateway if an approval assertion authenticates",
     ("receipt", "approval_assertion", "delegation", "decision_evidence"),
     ("Says that the records belong together, not that the payment was right or that it was made",))
 GATEWAY_APPROVAL = Question(
@@ -186,13 +186,21 @@ def gateway_approval(f: Facts) -> Answer:
     contrary, missing = _assertion_binding(f)
     if not _text(a.get("decision")):
         missing.append("approval_decision_missing")
+    elif a["decision"] == "rejected":
+        if not contrary and not missing:
+            contrary.append("gateway_recorded_rejected")
     elif a["decision"] != "approved":
-        contrary.append("gateway_recorded_" + ("rejected" if a["decision"] == "rejected" else "another_decision"))
+        missing.append("approval_decision_unrecognized")
     if not _number(a.get("iat")) or not _number(a.get("exp")):
         missing.append("approval_time_missing")
+    elif a["iat"] > a["exp"]:
+        missing.append("approval_time_invalid")
     elif not a["iat"] - LEEWAY <= f.accepted_at <= a["exp"] + LEEWAY:
         contrary.append("approval_not_valid_at_acceptance")
-    return _answer(GATEWAY_APPROVAL, contrary, missing, "approved_and_bound")
+    # A signed rejection without the fields needed to bind it at acceptance proves no contrary fact here.
+    if missing:
+        return _answer(GATEWAY_APPROVAL, [], missing, "")
+    return _answer(GATEWAY_APPROVAL, contrary, [], "approved_and_bound")
 
 
 def _log_gaps(f: Facts) -> list[str]:
