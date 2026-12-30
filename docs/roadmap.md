@@ -20,7 +20,7 @@ the same merge.
 | Task | Status | Branch | What is left | Who acts next |
 |---|---|---|---|---|
 | 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing | nobody |
-| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | merged; full run passed; independent review pending | `feat/task-2-decision-evidence` | Codex wrote most of it, Claude Code finished it; the review of the result | Codex reviews |
+| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | merged, reviewed by both | `feat/task-2-decision-evidence`, `fix/task-2-review` | nothing | nobody |
 | 2 Decision evidence (D36), orchestrator | merged, reviewed | `feat/task-2-extraction-claim` | nothing | nobody |
 | 3 OWASP mapping | merged; rechecked after tasks 2 and 4 | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35`, `docs/recheck-after-d36` | nothing | nobody |
 | 4 Verdicts per question (D38) | merged; full run passed; independent review pending | `feat/task-4-verdicts` | the review; Codex designed it, Claude Code wrote it | Codex reviews |
