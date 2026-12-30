@@ -115,6 +115,36 @@ beyond its signed receipt, or about audit entries before the bundle's segment. I
 prove that the signed tree head is the one everyone else saw; a monitor checks that with
 consistency proofs between heads (ADR D26, docs/operations.md).
 
+## The keeper of the evidence lies
+
+`tests/e2e/demo_hostile_custodian.py` runs next. The bank agent stores the evidence and exports it, so
+this part asks what the bundle of step (a) is still worth when the bank agent's database, or its receipt
+key, is in the wrong hands. Every attack states in advance what `mandate-verify` must report. The demo ends
+with `CUSTODIAN DEMO PASS` only if each one ends exactly as stated, including the ones that succeed.
+
+| The attacker holds | Attack | Result |
+|---|---|---|
+| the database | changes the payee | caught: `intent_mismatch`, `certificate_invalid`, `decision_evidence_mismatch` |
+| the database | deletes the approval | caught: `assertion_missing` |
+| the database | edits the policy decision | caught: `decision_evidence_mismatch` |
+| the database | puts back an earlier, genuine `unresolved` receipt | **not caught**: `recorded_paid` cannot be determined |
+| the receipt key | signs for another payee | caught: `intent_mismatch`, `certificate_invalid` |
+| the receipt key | signs the user's answer itself | caught: `assertion_invalid` |
+| the receipt key | moves acceptance back by a day | caught: `certificate_invalid`, `assertion_invalid` |
+| the receipt key | signs `failed` for a payment that was made | **not caught**: `recorded_paid` is contradicted, wrongly |
+| the receipt key | claims that no approval was needed | **not caught**, but `gateway_approval` cannot be determined |
+| the receipt key | invents the policy reasons, removes the model claim | **not caught**: `decision_record` stays settled |
+| the receipt key | moves acceptance back to when the approval was signed | **not caught**: a revocation in between could be hidden |
+| the receipt key | reports a second payment under one approval | **not caught** by one bundle; two bundles show the same `approval_jti` |
+
+**Still stands:** who was authorised to pay whom, up to how much, and what the user approved. Those are signed
+by the trust authority and the gateway, whose keys the bank agent does not hold. The trust authority's log
+names the payee of the payment certificate even if the bank agent deletes the payment.
+
+**Rests on the bank agent's word alone:** the outcome, the acceptance time (within the validity of the
+certificates and the approval), the policy decision record, and that every payment and the latest receipt were
+shown. A receipt that someone else kept exposes a later one with another outcome.
+
 ## What the demo does not cover
 
 - A compromised trust authority: it can mint certificates within its caps but cannot pay or

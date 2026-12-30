@@ -38,7 +38,7 @@ suite delegation-diff python contracts/tools/delegation_diff.py
 suite mandate-verify python -m unittest discover -s tools/mandate-verify -v
 suite audit-monitor python -m unittest discover -s tools/audit-monitor -v
 suite journey bash -c 'bash tests/e2e/run.sh && python tests/e2e/journey.py'
-suite demo bash -c 'bash tests/e2e/stop.sh; bash tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 python tests/e2e/journey.py && python tests/e2e/demo_rogue_agent.py'
+suite demo bash -c 'bash tests/e2e/stop.sh; bash tests/e2e/run.sh && JOURNEY_SKIP_TRUST_STEPS=1 python tests/e2e/journey.py && python tests/e2e/demo_rogue_agent.py && python tests/e2e/demo_hostile_custodian.py'
 echo '==> full suite results'
 cat "$W/suites.tsv"
 exit "$failed"

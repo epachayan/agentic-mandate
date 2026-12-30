@@ -30,7 +30,7 @@ the same merge.
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
 | 7 Monitor trial in a cluster | merged; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | review of the new policy | Codex reviews |
 | 7 Timestamps, external bank response | approved 2026-12-30, not started | | design, then code | Claude Code |
-| 8 Hostile-custodian demo | approved 2026-12-30, not started | | design, then code | Claude Code |
+| 8 Hostile-custodian demo | merged; Codex has not reviewed it | `feat/task-8-hostile-custodian` | the review | Codex reviews |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
 | RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; owner decided to keep certificates | `docs/rfc8693-comparison` | nothing | nobody |
 | README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing | nobody |

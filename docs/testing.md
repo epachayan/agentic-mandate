@@ -36,6 +36,7 @@ integration and end-to-end tests.
 | Network policies | `tools/test_network_policies.py`: every connection between workloads that one side lets in is let out by the other, and the trust authority has no path to the bank agent. Enforcement itself was tried by hand in a cluster (ADR D37) | `make policy` | PyYAML |
 | End to end | the whole user journey through all four real services over mTLS, delegation in `enforce` at the bank and the gateway, plus attack steps with a stolen orchestrator identity and the offline evidence check | `make e2e` |
 | Rogue-agent demo | containment and dispute story on the e2e stack (docs/demo.md); exits non-zero if an expected refusal does not happen | `make demo` | Postgres, NATS, OPA, Keycloak (see `tests/e2e/run.sh`) |
+| Hostile-custodian demo | 12 attacks by whoever holds the bank agent's database or receipt key, each with its stated result, on fake bundles (`test_hostile_custodian.py`) and on the demo's live bundle; exits non-zero if an attack is caught less, or goes further, than stated | `make mandate-verify`, `make demo` | the live part as above |
 
 Cross-language contracts are enforced, not documented: the intent hash has one set of golden
 vectors (`contracts/testdata/intent-vectors.json`) that all three implementations must reproduce,
