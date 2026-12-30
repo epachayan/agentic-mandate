@@ -8,7 +8,8 @@ the money) to an operator only (ADR D27: operator mTLS peer, operator client, sc
 `evidence:read`), with the audit segment from the trust authority
 (`GET /v1/audit/proof?serial=&until=`); checked by `tools/mandate-verify`.
 
-The bank exports version 2. Version 1 bundles (exported before ADR D26) still verify.
+New payments export version 3. Legacy payments without an acceptance record export version 2;
+versions 1 and 2 still verify. A receipt with decision-evidence claims requires version 3.
 
 ## Format (version 1)
 
@@ -59,11 +60,47 @@ As version 1, with `"version": 2` and `audit` extended:
   of the last entry (leaf index `seq - 1`) in that tree. Because a leaf is `SHA-256(0x00 ||
   entry_hash)` and `entry_hash` chains through `prev_hash`, the path proves the whole segment.
 
+## Format (version 3, ADR D36)
+
+Version 3 keeps version 2's audit segment, signed tree head and inclusion proof. It adds
+`decision_evidence`, an immutable acceptance object with exactly these members:
+
+`version` (1), `payment_id`, `subject`, `intent_hash`, `accepted_at`, `query_path`
+(`v1/data/mandate/payments/decision`), `policy_hash`, `inventory`, `provenance`, `decision_id`
+(string or null), `input`, `input_hash`, `evaluated_at`, `decision`, `commit_checks`, and
+`extraction_claim`. The signed receipt adds `decision_evidence_version: 1` and
+`decision_evidence_hash`, which is unpadded base64url SHA-256 of RFC 8785 JCS over that object.
+Every new submit acceptance keeps these bytes for the evidence lifetime; replay and all later
+receipt statuses reuse them.
+
+The inventory is sorted by ASCII path and initially holds `data.json` and `payments.rego`, each
+with `sha256` over exact bundle bytes. `policy_hash` is the same digest convention over JCS of
+the inventory. `provenance` is from the decision's own OPA response: version `1.10.1`, exactly
+one named bundle `mandate`, with revision equal to `policy_hash`. The bank pins the inventory,
+revision and engine version. These are the bank and OPA's reports, not remote attestation.
+
+`input` is the canonical snake_case object actually sent to OPA; its own digest is `input_hash`.
+It includes actor, subject, scopes, intent, registry payee state, mandate state, approval flags,
+evaluation time and optional verified delegation. It excludes email text, raw prompts, tokens,
+bank credentials and the extraction claim. `decision` contains `allow: true`, the approval flag
+and ordered reasons. `commit_checks` separately records accepted=true and the mandate values and
+spent amount rechecked under the acceptance lock. The earlier OPA input is not asserted to be
+that locked snapshot.
+
+`extraction_claim` is either `{source: "orchestrator_claim", availability: "supplied",
+configured_model, reported_model, provider_request_id, prompt_hash}` (nullable provider values),
+or `{source: "orchestrator_claim", availability: "unavailable", reason}` where reason is
+`not_supplied` or `legacy_checkpoint`. It records the orchestrator's claim, not proof of the
+provider or of what the user read. The prompt descriptor is archived with the orchestrator
+release. No policy replay is required to verify version 3 integrity.
+
 ## Checks (all must pass; every failure is reported)
 
 | Failure | Check |
 |---|---|
-| `bundle_malformed` | the document has the fields above with the right types, `version` 1 or 2 |
+| `bundle_malformed` | the document has the fields above with the right types, `version` 1, 2 or 3 |
+| `decision_evidence_missing` | version 3 lacks its object or either signed receipt claim |
+| `decision_evidence_mismatch` | version downgrade of a new receipt; wrong canonical digest, inventory, provenance, identity, input, accepting decision, commit check or extraction-claim shape |
 | `receipt_invalid` | ES256 signature against the bank agent JWKS, `typ` `mandate-receipt+jwt`, `iss`, `jti` equals `payment_id`, `status` one of settled, failed, rejected, unresolved; `resolved_by` is `operator` and comes with a non-empty `bank_reference`, neither appears without the other, and never on an unresolved receipt |
 | `assertion_missing` | the receipt names an `approval_jti` but the bundle has no assertion |
 | `assertion_invalid` | ES256 signature against the gateway JWKS, `typ` `mandate-approval+jwt`, `iss`, `aud` `bank-agent`, `decision` `approved`, `accepted_at` within `[iat - 30 s, exp + 30 s]` |
@@ -73,9 +110,9 @@ As version 1, with `"version": 2` and `audit` extended:
 | `delegation_mismatch` | the receipt's `delegation_serial` is the payment certificate's serial and its `accepted_at` equals the bundle's |
 | `certificate_invalid` | `delegation.md` section 6 (rules R1 to R11) at `accepted_at`, peer `peer_spiffe_id`, token sub the receipt `sub`, request `payments:initiate` for the intent's payee, currency and amount; revocation from the audit segment: a revoke entry before `accepted_at` by the serial of any certificate in the chain, by its `run_id`, `sub` or `workload` |
 | `audit_chain_broken` | consecutive `seq`, each `prev_hash` equal to the previous `entry_hash`, each `entry_hash` recomputed (section 9) |
-| `checkpoint_invalid` | ES256 signature against the trust authority JWKS, `typ` `mandate-checkpoint+jwt`, `iss`; version 1: `count` equal to the last `seq`, `head_hash` equal to the last `entry_hash`; version 2: a signed tree head (`tree_size` equal to `count`, `root_hash`) |
-| `inclusion_invalid` | version 2: `inclusion.tree_size` equals the head's `tree_size`, `inclusion.leaf_index` equals the last `seq - 1`, and the path leads from that entry's leaf hash to `root_hash` (RFC 9162 2.1.3.2) |
-| `audit_segment_short` | version 2: the last entry is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`); otherwise an entry logged before acceptance (a revocation) could have been left out |
+| `checkpoint_invalid` | ES256 signature against the trust authority JWKS, `typ` `mandate-checkpoint+jwt`, `iss`; version 1: `count` equal to the last `seq`, `head_hash` equal to the last `entry_hash`; versions 2 and 3: a signed tree head (`tree_size` equal to `count`, `root_hash`) |
+| `inclusion_invalid` | versions 2 and 3: `inclusion.tree_size` equals the head's `tree_size`, `inclusion.leaf_index` equals the last `seq - 1`, and the path leads from that entry's leaf hash to `root_hash` (RFC 9162 2.1.3.2) |
+| `audit_segment_short` | versions 2 and 3: the last entry is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`); otherwise an entry logged before acceptance (a revocation) could have been left out |
 | `issuance_not_logged` | an `issue` or `renew` entry with outcome `ok` for the payment certificate's serial and for its parent's (a renewal issues a new run certificate, so after a long approval wait the parent's issuance is its `renew` entry) |
 
 Notes (printed as `note`, not failures; ADR D35):

@@ -45,6 +45,9 @@ public sealed class EvidenceTests
         Assert.Equal("1f3a", receipt.GetProperty("delegation_serial").GetString(), "receipt delegation_serial");
         Assert.Equal(p.CreatedAt.ToUnixTimeSeconds(), receipt.GetProperty("accepted_at").GetInt64(), "receipt accepted_at");
         Assert.True(receipt.GetProperty("iat").GetInt64() > receipt.GetProperty("accepted_at").GetInt64(), "accepted before the receipt was issued");
+        Assert.Equal(1, receipt.GetProperty("decision_evidence_version").GetInt32(), "D36 claim version");
+        Assert.Equal(p.DecisionEvidenceHash, receipt.GetProperty("decision_evidence_hash").GetString(), "receipt binds immutable decision");
+        Assert.Equal(p.DecisionEvidenceHash, CanonicalJson.Hash(p.DecisionEvidenceJson!), "stored canonical record");
     }
 
     [Test]

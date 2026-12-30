@@ -23,6 +23,9 @@ public sealed class BankOptions
     public string ReceiptIssuer { get; set; } = "https://bank-agent.mandate.internal";
     public string ReceiptSigningKeyFile { get; set; } = "";
     public string OpaUrl { get; set; } = "http://127.0.0.1:8181/";
+    public string ExpectedPolicyHash { get; set; } = "";
+    public string ExpectedOpaVersion { get; set; } = "";
+    public string PolicyInventoryFile { get; set; } = "";
     public string NatsUrl { get; set; } = "nats://nats:4222";
     public string? NatsCredsFile { get; set; }
     public string BankAdapter { get; set; } = "openbanking-vrp";

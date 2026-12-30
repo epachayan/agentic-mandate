@@ -53,6 +53,8 @@ jobs:
       - uses: open-policy-agent/setup-opa@v2.4.0
         with: { version: 1.10.1 }
       - run: opa fmt --fail policy && opa check --strict policy/payments.rego policy/payments_test.rego
+      - run: python tools/build_policy_bundle.py --check
+      - run: python -m unittest discover -s tools -p test_build_policy_bundle.py
       - run: opa test -v --coverage --threshold 95 policy/payments.rego policy/payments_test.rego
 
   gateway:
@@ -126,7 +128,7 @@ jobs:
         with: { dotnet-version: "10.0.x" }
       - uses: open-policy-agent/setup-opa@v2.4.0
         with: { version: 1.10.1 }
-      - run: opa run --server --addr 127.0.0.1:8181 ../../policy/payments.rego ../../policy/data/mandate_config.json &
+      - run: (cd ../../policy/release && opa run --server --addr 127.0.0.1:8181 --bundle mandate) &
       - run: dotnet build -c Release -warnaserror tests/Mandate.Bank.Tests
       - run: dotnet run -c Release --no-build --project tests/Mandate.Bank.Tests
         env:
@@ -190,7 +192,7 @@ jobs:
         run: |
           docker run -d --name nats -p 54222:4222 nats:2.12 -js
           docker run -d --name kc -p 58080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4.2 start-dev
-          opa run --server --addr 127.0.0.1:58181 policy/payments.rego policy/data/mandate_config.json &
+          (cd policy/release && opa run --server --addr 127.0.0.1:58181 --bundle mandate) &
           for i in $(seq 1 60); do curl -sf localhost:58080/realms/master >/dev/null && break; sleep 2; done
       - run: tests/e2e/run.sh && python tests/e2e/journey.py
       - if: failure()

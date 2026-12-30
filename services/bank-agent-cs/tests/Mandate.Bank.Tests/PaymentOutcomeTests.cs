@@ -287,6 +287,8 @@ public sealed class PaymentOutcomeTests : IDisposable
         Assert.Equal(ReconciliationStatus.Recorded, done.Status, "recorded");
         var end = await Current(p);
         var receipt = Receipt(end);
+        Assert.Equal(p.DecisionEvidenceHash, Receipt(p).GetPayloadValue<string>("decision_evidence_hash"), "interim digest");
+        Assert.Equal(p.DecisionEvidenceHash, receipt.GetPayloadValue<string>("decision_evidence_hash"), "final digest remains the same");
         Assert.True(end.Status == PaymentStatus.Settled && end.ResolvedBy == "svc-operator", "settled by the operator");
         Assert.True(receipt.GetPayloadValue<string>("resolved_by") == "operator" && receipt.GetPayloadValue<string>("bank_reference") == "CASE 42/7",
             "the receipt says whose statement it is");

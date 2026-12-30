@@ -5,7 +5,7 @@
 # Expects these already running (CI starts them as service containers; see docs/testing.md):
 #   Postgres  PG_URL (default postgres://postgres@127.0.0.1:55432)
 #   NATS -js  nats://127.0.0.1:54222
-#   OPA       http://127.0.0.1:58181 loaded with policy/
+#   OPA       http://127.0.0.1:58181 loaded with policy/release/mandate
 #   Keycloak  http://127.0.0.1:58080, admin/admin
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -110,6 +110,8 @@ BANK_ENV=(ASPNETCORE_ENVIRONMENT=Development ConnectionStrings__Bank="Host=127.0
   Bank__SvidMode=files Bank__SvidCertFile=$W/pki/bank-agent/svid.pem Bank__SvidKeyFile=$W/pki/bank-agent/svid_key.pem Bank__SvidBundleFile=$W/pki/bank-agent/bundle.pem
   Bank__GatewayJwksUrl=https://127.0.0.1:58102/.well-known/jwks.json Bank__ReceiptSigningKeyFile=$W/keys/receipt.pem
   Bank__OpaUrl=http://127.0.0.1:58181/ Bank__NatsUrl=nats://127.0.0.1:54222
+  Bank__ExpectedPolicyHash=$(sed -n 's/^Bank__ExpectedPolicyHash=//p' "$ROOT/policy/release/bank.env")
+  Bank__ExpectedOpaVersion=1.10.1 Bank__PolicyInventoryFile=$ROOT/policy/release/inventory.json
   Bank__VrpApiBase=http://127.0.0.1:59000/aspsp/open-banking/v3.1/pisp/ Bank__VrpTokenEndpoint=http://127.0.0.1:59000/aspsp/as/token
   Bank__VrpClientId=tpp-client Bank__VrpTokenAudience=https://aspsp.example Bank__VrpSigningKeyFile=$W/keys/obseal.pem
   Bank__VrpSigningKeyId=obseal-1 Bank__VrpJwsIssuer=0015800001041RE/tpp-client

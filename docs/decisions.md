@@ -496,7 +496,7 @@ record `not_found` (question C, accepted for this reference system).
 
 ## Decision evidence (D36)
 
-*D36 (owner 2026-12-29; design accepted, not implemented yet). Record what decided each payment.*
+*D36 (owner 2026-12-29; implemented on task 2 branch). Record what decided each payment.*
 
 **Problem.** At `f52844e`, `Mandate.Bank.Domain/Policy.cs` records only `allow`,
 `require_approval` and `reasons`. `PaymentService.cs` does not save the decision with the payment.

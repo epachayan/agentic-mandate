@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Mandate.Bank.Application;
 using Mandate.Bank.Domain;
 
@@ -60,6 +62,9 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
             {
                 return Task.FromResult(new CreateOutcome(CreateStatus.ApprovalReplayed, null));
             }
+            p = DecisionEvidence.Accept(p, new PolicyMandate(mandate.Status, mandate.Currency, mandate.MaxIndividualMinor,
+                mandate.PeriodLimitMinor, spent, mandate.ValidTo?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")))
+                with { AcceptanceDecision = null, ExtractionClaimJson = null };
             _keys[(p.Subject, req.IdempotencyKey)] = new IdempotencyRecord(req.RequestHash, p.Id);
             _payments[p.Id] = p;
             Enqueue(req.Event);
@@ -124,7 +129,12 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
             {
                 return Task.FromResult(false);
             }
-            _payments[p.Id] = p with { Version = expectedVersion + 1 };
+            _payments[p.Id] = p with {
+                Version = expectedVersion + 1,
+                DecisionEvidenceJson = current.DecisionEvidenceJson,
+                DecisionEvidenceHash = current.DecisionEvidenceHash,
+                DecisionEvidenceVersion = current.DecisionEvidenceVersion,
+            };
             if (evt is not null)
             {
                 Enqueue(evt);
@@ -183,10 +193,28 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
 public sealed class RegoMirrorPolicy : IPolicyEngine
 {
     public int Calls { get; private set; }
+    public List<PolicyInput> Inputs { get; } = [];
+
+    private static readonly JsonSerializerOptions InputJson = new() {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static PolicyTrace TestTrace(PolicyInput input)
+    {
+        // Test-only stand-in. The production engine must obtain provenance from OPA's response.
+        var sent = CanonicalJson.Encode(JsonSerializer.Serialize(input, InputJson));
+        var inventory = CanonicalJson.Encode("[{\"path\":\"data.json\",\"sha256\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}," +
+            "{\"path\":\"payments.rego\",\"sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\"}]");
+        var hash = CanonicalJson.Hash(inventory);
+        var provenance = "{\"bundles\":{\"mandate\":{\"revision\":\"" + hash + "\"}},\"version\":\"1.10.1\"}";
+        return new PolicyTrace(sent, CanonicalJson.Hash(sent), hash, inventory, provenance);
+    }
 
     public Task<PolicyDecision> EvaluateAsync(PolicyInput i, CancellationToken ct)
     {
         Calls++;
+        Inputs.Add(i);
         var deny = new List<string>();
         if (i.Actor.ClientId != "mandate-agent")
         {
@@ -266,7 +294,7 @@ public sealed class RegoMirrorPolicy : IPolicyEngine
         }
         if (deny.Count > 0)
         {
-            return Task.FromResult(new PolicyDecision(false, false, deny.Order().ToList()));
+            return Task.FromResult(new PolicyDecision(false, false, deny.Order().ToList()) { Trace = TestTrace(i) });
         }
 
         var need = new List<string>();
@@ -286,7 +314,7 @@ public sealed class RegoMirrorPolicy : IPolicyEngine
         }
 
         var ok = need.Count == 0 || (i.Approval.Present && i.Approval.Valid);
-        return Task.FromResult(new PolicyDecision(ok, need.Count > 0, need.Order().ToList()));
+        return Task.FromResult(new PolicyDecision(ok, need.Count > 0, need.Order().ToList()) { Trace = TestTrace(i) });
     }
 }
 

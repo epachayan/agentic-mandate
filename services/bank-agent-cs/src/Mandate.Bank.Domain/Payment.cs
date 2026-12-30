@@ -73,6 +73,15 @@ public sealed record Payment
     public string? Receipt { get; init; }
     public long Version { get; init; }
 
+    /// <summary>Acceptance evidence is immutable across every later payment transition.</summary>
+    public string? DecisionEvidenceJson { get; init; }
+    public string? DecisionEvidenceHash { get; init; }
+    public int? DecisionEvidenceVersion { get; init; }
+    /// <summary>Transient submit decision consumed by the locked store create transaction.</summary>
+    public PolicyDecision? AcceptanceDecision { get; init; }
+    /// <summary>Diagnostic orchestrator assertion, excluded from policy and idempotency.</summary>
+    public string? ExtractionClaimJson { get; init; }
+
     /// <summary>The first attempt that may have reached the bank, saved before the request is sent. Null
     /// means the bank provably has nothing (ADR D35).</summary>
     public DateTimeOffset? FirstSentAt { get; init; }

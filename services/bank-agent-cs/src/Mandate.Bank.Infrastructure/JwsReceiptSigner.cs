@@ -69,6 +69,11 @@ public sealed class JwsReceiptSigner : IReceiptSigner, IDisposable
             claims["resolved_by"] = "operator";
             claims["bank_reference"] = c.BankReference;
         }
+        if (c.DecisionEvidenceVersion is { } version && c.DecisionEvidenceHash is { } hash)
+        {
+            claims["decision_evidence_version"] = version;
+            claims["decision_evidence_hash"] = hash;
+        }
         return _handler.CreateToken(new SecurityTokenDescriptor
         {
             Claims = claims,

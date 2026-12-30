@@ -68,6 +68,9 @@ public static class ProductionSettings
         Postgres(errors, connectionString, where);
         Nats(errors, opts, where);
         Settlement(errors, opts, where);
+        if (string.IsNullOrWhiteSpace(opts.ExpectedPolicyHash) || opts.ExpectedOpaVersion != "1.10.1" ||
+            string.IsNullOrWhiteSpace(opts.PolicyInventoryFile))
+            errors.Add($"Bank:ExpectedPolicyHash, ExpectedOpaVersion=1.10.1 and PolicyInventoryFile are required in {where}");
         return errors;
     }
 

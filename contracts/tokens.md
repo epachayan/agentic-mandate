@@ -110,7 +110,9 @@ payload {
   "accepted_at": 1762500050,       // when the payment was accepted (contracts/evidence.md)
   "delegation_serial": "<serial>", // the payment certificate the bank verified, if a delegation was presented
   "resolved_by": "operator",       // only when an operator recorded the bank's answer (ADR D35), with
-  "bank_reference": "<reference>"  // the bank's reference for that answer
+    "bank_reference": "<reference>", // the bank's reference for that answer
+    "decision_evidence_version": 1, // on D36 payments
+    "decision_evidence_hash": "<base64url SHA-256 of canonical decision evidence>"
 }
 ```
 

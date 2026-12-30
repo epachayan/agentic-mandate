@@ -36,6 +36,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "contracts" / "tools"))
+import decision_evidence
+from decision_canonical import loads as decision_loads
+
 import delegation_ref
 
 LEEWAY = 30
@@ -246,8 +249,8 @@ def verify_jws(token: Any, keys: dict[str, ec.EllipticCurvePublicKey], typ: str)
 # ---- the checks --------------------------------------------------------------------------------
 
 def _shape(b: Any) -> str | None:
-    if not isinstance(b, dict) or b.get("version") not in (1, 2) or isinstance(b.get("version"), bool):
-        return "not a version 1 or 2 bundle"
+    if not isinstance(b, dict) or b.get("version") not in (1, 2, 3) or isinstance(b.get("version"), bool):
+        return "not a version 1, 2 or 3 bundle"
     for k, t in (("payment_id", str), ("intent", dict), ("accepted_at", int), ("peer_spiffe_id", str), ("delegation", str),
                  ("receipt", str), ("audit", dict)):
         if not isinstance(b.get(k), t) or isinstance(b.get(k), bool):
@@ -264,7 +267,7 @@ def _shape(b: Any) -> str | None:
                 or not all(isinstance(e[k], str) for k in ENTRY_FIELDS if k not in ("seq", "detail")) \
                 or not all(isinstance(v, str) for v in e["detail"].values()):
             return "an audit entry has the wrong fields or types"
-    if b["version"] == 2:
+    if b["version"] >= 2:
         inc = a.get("inclusion")
         if not isinstance(inc, dict) or set(inc) != {"leaf_index", "tree_size", "path"} or not _int(inc["leaf_index"]) \
                 or not _int(inc["tree_size"]) or not isinstance(inc["path"], list) or not all(isinstance(p, str) for p in inc["path"]):
@@ -349,6 +352,7 @@ def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
             rep.fail("delegation_mismatch", f"receipt delegation_serial {receipt.get('delegation_serial')!r} is not the payment certificate's")
         if receipt.get("accepted_at") != at:
             rep.fail("delegation_mismatch", f"receipt accepted_at {receipt.get('accepted_at')!r} != bundle accepted_at {at}")
+    decision_evidence.check(b, receipt, rep)
 
     # audit segment and checkpoint (delegation.md section 9)
     entries = b["audit"]["entries"]
@@ -531,8 +535,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--trust-iss", default=TRUST_ISS)
     a = ap.parse_args(argv)
     try:
-        bundle = json.loads(Path(a.bundle).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+        bundle = decision_loads(Path(a.bundle).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
         print(f"FAIL bundle_malformed: {e}")
         return 1
     rep = verify(bundle, Path(a.trust_bundle).read_text(encoding="utf-8"), load_jwks(a.gateway_jwks), load_jwks(a.bank_jwks), load_jwks(a.trust_jwks),

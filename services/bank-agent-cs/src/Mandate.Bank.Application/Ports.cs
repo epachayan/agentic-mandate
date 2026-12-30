@@ -105,6 +105,9 @@ public sealed record ReceiptClaims(
 
     /// <summary>Set when an operator recorded the bank's answer (ADR D35), with the bank's reference.</summary>
     public string? BankReference { get; init; }
+    /// <summary>The immutable D36 acceptance record bound into every receipt for this payment.</summary>
+    public int? DecisionEvidenceVersion { get; init; }
+    public string? DecisionEvidenceHash { get; init; }
 
     /// <summary>The claims for a payment in a state that carries a receipt.</summary>
     public static ReceiptClaims For(Payment p, DateTimeOffset now) => new(p.Subject, p.Id, p.IntentHash, p.Status.Wire(), p.BankPaymentId,
@@ -113,6 +116,8 @@ public sealed record ReceiptClaims(
         AcceptedAt = p.CreatedAt,
         DelegationSerial = p.DelegationSerial,
         BankReference = p.ResolvedBy is null ? null : p.BankReference,
+        DecisionEvidenceVersion = p.DecisionEvidenceVersion,
+        DecisionEvidenceHash = p.DecisionEvidenceHash,
     };
 }
 

@@ -53,6 +53,8 @@ public sealed class StoreContractTests
         var first = await svc.SubmitAsync(Fixtures.Caller, "run-pg:pay", "run-pg", intent, approval, CancellationToken.None);
         Assert.Equal(SubmitStatus.Accepted, first.Status, "accepted");
         var stored = await store.GetAsync(Fixtures.Subject, first.Payment!.Id, CancellationToken.None);
+        Assert.Equal(first.Payment.DecisionEvidenceHash, stored!.DecisionEvidenceHash, "canonical acceptance record round-trip");
+        Assert.Equal(first.Payment.DecisionEvidenceJson, stored.DecisionEvidenceJson, "exact record bytes round-trip");
         Assert.True(stored!.Creditor is not null && stored.InitiationJson is not null, "instruction snapshot round-trip");
         var seeded = Fixtures.SeededStore().Payees[(Fixtures.Subject, intent.PayeeId)];
         Assert.Equal(seeded.Identification, stored.Creditor!.Identification, "stored creditor is the payee accepted");
@@ -72,6 +74,7 @@ public sealed class StoreContractTests
         Assert.Equal(1, claims.Sum(), "SKIP LOCKED: one worker claims it");
         var settled = await store.GetAsync(Fixtures.Subject, first.Payment!.Id, CancellationToken.None);
         Assert.True(settled!.Status == PaymentStatus.Settled && settled.Receipt is not null, "settled with receipt");
+        Assert.Equal(stored.DecisionEvidenceHash, settled.DecisionEvidenceHash, "settlement did not replace acceptance evidence");
         Assert.Equal(1, await store.PriorSettledPaymentsAsync(Fixtures.Subject, "payee-bescom", CancellationToken.None), "prior payments");
 
         var outbox = await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow, CancellationToken.None);
@@ -79,6 +82,21 @@ public sealed class StoreContractTests
         Assert.Equal(0, (await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow, CancellationToken.None)).Count, "leased");
         await store.MarkPublishedAsync(outbox.Select(o => o.Id).ToList(), CancellationToken.None);
         Assert.Equal(0, (await store.ClaimOutboxAsync(10, TimeSpan.FromSeconds(30), DateTimeOffset.UtcNow.AddMinutes(5), CancellationToken.None)).Count, "published stay published");
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_PG")]
+    public async Task Postgres_rejects_a_late_old_writer_without_decision_evidence()
+    {
+        var (_, db, _) = await Fresh();
+        await using var _db = db;
+        await using var cmd = db.CreateCommand("""
+            INSERT INTO payments (id, subject, client_reference, intent, intent_hash, amount_minor, currency, mandate_id, payee_id,
+                end_to_end_id, status, next_attempt_at, created_at, updated_at, version)
+            SELECT 'late-old-writer', m.subject, 'run', '{}', 'hash', 1, 'INR', m.mandate_id, 'payee-bescom',
+                'e2e', 'accepted', now(), now(), now(), 0 FROM mandates m LIMIT 1
+            """);
+        var failure = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync(), "new acceptance needs D36 evidence");
+        Assert.Equal("payments_decision_evidence_required", failure.ConstraintName, "late writer blocked by migration 0005");
     }
 
     [Test, RequiresEnv("MANDATE_TEST_PG")]
@@ -133,6 +151,11 @@ public sealed class StoreContractTests
         }
         // Back to the schema before 0004, with one payment of each kind.
         await Sql("""
+            DROP TRIGGER payments_decision_evidence_required ON payments;
+            DROP FUNCTION require_decision_evidence();
+            ALTER TABLE payments DROP CONSTRAINT payments_decision_evidence_set;
+            ALTER TABLE payments DROP COLUMN decision_evidence_version, DROP COLUMN decision_evidence_hash, DROP COLUMN decision_evidence_json;
+            DELETE FROM schema_migrations WHERE version = '0005_decision_evidence';
             DELETE FROM schema_migrations WHERE version = '0004_payment_outcome';
             ALTER TABLE payments DROP CONSTRAINT payments_failed_needs_proof, DROP CONSTRAINT payments_receipt_check, DROP CONSTRAINT payments_status_check;
             ALTER TABLE payments DROP COLUMN first_sent_at, DROP COLUMN resolved_by, DROP COLUMN bank_reference, DROP COLUMN resolution_key;
@@ -196,7 +219,7 @@ public sealed class OpaIntegrationTests
     public async Task Real_policy_agrees_with_service_expectations()
     {
         using var http = new HttpClient { BaseAddress = new Uri(Environment.GetEnvironmentVariable("MANDATE_TEST_OPA_URL")!) };
-        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance);
+        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance, TestPolicyRelease.Current());
         var store = Fixtures.SeededStore();
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var svc = new PaymentService(store, store, opa, new FakeApprovals(), clock, NullLogger<PaymentService>.Instance);

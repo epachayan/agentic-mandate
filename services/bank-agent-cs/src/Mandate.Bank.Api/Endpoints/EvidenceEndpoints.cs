@@ -43,13 +43,13 @@ internal static class EvidenceEndpoints
         }).RequireAuthorization(); // any valid token; EvidenceAccess decides, with a typed refusal
     }
 
-    /// <summary>The evidence bundle, version 2 (contracts/evidence.md).</summary>
+    /// <summary>Legacy version 2 or decision evidence version 3 (contracts/evidence.md).</summary>
     private static Dictionary<string, object?> Bundle(EvidenceExport export)
     {
         var p = export.Payment!;
-        return new Dictionary<string, object?>
+        var bundle = new Dictionary<string, object?>
         {
-            ["version"] = 2,
+            ["version"] = p.DecisionEvidenceJson is null ? 2 : 3,
             ["payment_id"] = p.Id,
             ["intent"] = JsonSerializer.Deserialize<JsonElement>(PaymentIntentJson.Serialize(p.Intent)),
             ["accepted_at"] = export.AcceptedAt,
@@ -59,5 +59,8 @@ internal static class EvidenceEndpoints
             ["receipt"] = p.Receipt,
             ["audit"] = export.Audit,
         };
+        if (p.DecisionEvidenceJson is not null)
+            bundle["decision_evidence"] = JsonSerializer.Deserialize<JsonElement>(p.DecisionEvidenceJson);
+        return bundle;
     }
 }

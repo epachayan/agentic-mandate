@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Mandate.Bank.Application;
@@ -96,6 +97,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             return new CreateOutcome(CreateStatus.MandateUnavailable, null);
         }
         var periodLimitMinor = mandateReader.GetInt64(3);
+        var locked = new PolicyMandate(mandateReader.GetString(0), mandateReader.GetString(1), mandateReader.GetInt64(2),
+            periodLimitMinor, 0, mandateReader.IsDBNull(4) ? null : mandateReader.GetFieldValue<DateTimeOffset>(4)
+                .UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
         await mandateReader.DisposeAsync();
         var spent = await SpentAsync(conn, tx, p.Subject, p.Intent.MandateId, req.PeriodStart, ct);
         if (spent + p.Intent.AmountMinor > periodLimitMinor)
@@ -103,6 +107,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             await tx.RollbackAsync(ct);
             return new CreateOutcome(CreateStatus.PeriodLimitExceeded, null);
         }
+        p = DecisionEvidence.Accept(p, locked with { PeriodSpentMinor = spent }) with { AcceptanceDecision = null, ExtractionClaimJson = null };
 
         try
         {
@@ -124,9 +129,10 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             INSERT INTO payments (id, subject, client_reference, intent, intent_hash, amount_minor, currency, mandate_id, payee_id,
                 end_to_end_id, approval_jti, status, attempts, next_attempt_at, created_at, updated_at, version,
                 delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion,
-                creditor_scheme, creditor_identification, creditor_name, initiation)
+                creditor_scheme, creditor_identification, creditor_name, initiation,
+                decision_evidence_version, decision_evidence_hash, decision_evidence_json)
             VALUES (@id, @s, @cr, @intent, @ih, @amt, @cur, @m, @payee, @e2e, @jti, @st, 0, @next, @now, @now, 0, @ds, @ps, @dh, @dp, @aa,
-                @cs, @ci, @cn, @initiation)
+                @cs, @ci, @cn, @initiation, @dev, @deh, @dej)
             """, conn, tx);
         cmd.Parameters.AddWithValue("ds", (object?)p.DelegationSerial ?? DBNull.Value);
         cmd.Parameters.AddWithValue("ps", (object?)p.ParentSerial ?? DBNull.Value);
@@ -137,6 +143,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         cmd.Parameters.AddWithValue("ci", (object?)p.Creditor?.Identification ?? DBNull.Value);
         cmd.Parameters.AddWithValue("cn", (object?)p.Creditor?.Name ?? DBNull.Value);
         cmd.Parameters.AddWithValue("initiation", (object?)p.InitiationJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("dev", (object?)p.DecisionEvidenceVersion ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("deh", (object?)p.DecisionEvidenceHash ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("dej", (object?)p.DecisionEvidenceJson ?? DBNull.Value);
         cmd.Parameters.AddWithValue("id", p.Id);
         cmd.Parameters.AddWithValue("s", p.Subject);
         cmd.Parameters.AddWithValue("cr", p.ClientReference);
@@ -157,7 +166,8 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     private const string PaymentColumns =
         "id, subject, client_reference, intent, intent_hash, end_to_end_id, approval_jti, status, bank_payment_id, reason, attempts, next_attempt_at, created_at, updated_at, receipt, version, " +
         "delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion, " +
-        "creditor_scheme, creditor_identification, creditor_name, initiation, first_sent_at, resolved_by, bank_reference, resolution_key";
+        "creditor_scheme, creditor_identification, creditor_name, initiation, first_sent_at, resolved_by, bank_reference, resolution_key, " +
+        "decision_evidence_version, decision_evidence_hash, decision_evidence_json";
 
     private static Payment ReadPayment(NpgsqlDataReader r) => new()
     {
@@ -188,6 +198,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         ResolvedBy = r.IsDBNull(26) ? null : r.GetString(26),
         BankReference = r.IsDBNull(27) ? null : r.GetString(27),
         ResolutionKey = r.IsDBNull(28) ? null : r.GetString(28),
+        DecisionEvidenceVersion = r.IsDBNull(29) ? null : r.GetInt32(29),
+        DecisionEvidenceHash = r.IsDBNull(30) ? null : r.GetString(30),
+        DecisionEvidenceJson = r.IsDBNull(31) ? null : r.GetString(31),
     };
 
     public async Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)

@@ -32,6 +32,8 @@ public static class BankApp
         var opts = builder.Configuration.GetSection("Bank").Get<BankOptions>() ?? new BankOptions();
         builder.Services.AddSingleton(opts);
         ProductionSettings.Validate(opts, builder.Configuration, builder.Environment);
+        if (ProductionSettings.IsStrict(builder.Environment.EnvironmentName))
+            PolicyRelease.Load(opts.ExpectedPolicyHash, opts.ExpectedOpaVersion, opts.PolicyInventoryFile);
         var delegation = DelegationOptions.From(builder.Configuration);
         delegation.Validate(builder.Environment);
         builder.Services.AddSingleton(delegation);
@@ -163,8 +165,10 @@ public static class BankApp
     /// <summary>The OPA policy engine beside the money (AGENTS.md invariant 3).</summary>
     private static void AddPolicy(IServiceCollection s, BankOptions opts)
     {
-        s.AddHttpClient<OpaPolicyEngine>(c => c.BaseAddress = new Uri(opts.OpaUrl));
-        s.AddSingleton<IPolicyEngine>(sp => sp.GetRequiredService<OpaPolicyEngine>());
+        s.AddHttpClient("opa", c => c.BaseAddress = new Uri(opts.OpaUrl));
+        s.AddSingleton<IPolicyEngine>(sp => new OpaPolicyEngine(sp.GetRequiredService<IHttpClientFactory>().CreateClient("opa"),
+            sp.GetRequiredService<ILogger<OpaPolicyEngine>>(),
+            PolicyRelease.Load(opts.ExpectedPolicyHash, opts.ExpectedOpaVersion, opts.PolicyInventoryFile)));
     }
 
     /// <summary>Verification of gateway-signed approval assertions, with the gateway's JWKS over mTLS.</summary>

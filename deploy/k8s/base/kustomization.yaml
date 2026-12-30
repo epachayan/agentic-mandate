@@ -14,8 +14,12 @@ resources:
 configMapGenerator:
   - name: payment-policy
     files:
-      - payments.rego=../../../policy/payments.rego
-      - mandate_config.json=../../../policy/data/mandate_config.json
+      - mandate=../../../policy/release/mandate
+      - inventory.json=../../../policy/release/inventory.json
+    options: { immutable: true }
+  - name: payment-policy-pins
+    envs: [../../../policy/release/bank.env]
+    options: { immutable: true }
   - name: spiffe-helper
     files:
       - helper.conf=spiffe-helper.conf
