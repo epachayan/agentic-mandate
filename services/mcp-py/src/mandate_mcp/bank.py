@@ -75,6 +75,8 @@ class BankClient:
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._s, self._idp, self._svid, self._transport = s, idp, svid, transport
         self._http = self._client()
+        self._active: dict[httpx.AsyncClient, int] = {}
+        self._retired: set[httpx.AsyncClient] = set()
 
     def _client(self) -> httpx.AsyncClient:
         verify = self._svid.context if self._svid else True
@@ -82,7 +84,18 @@ class BankClient:
                                  headers={"Accept": "application/json"})
 
     async def aclose(self) -> None:
-        await self._http.aclose()
+        for client in (self._http, *self._retired):
+            await client.aclose()
+
+    async def _release(self, client: httpx.AsyncClient) -> None:
+        remaining = self._active[client] - 1
+        if remaining:
+            self._active[client] = remaining
+        else:
+            del self._active[client]
+            if client in self._retired:
+                self._retired.remove(client)
+                await client.aclose()
 
     async def payment(self, caller: Caller, payment_id: str) -> dict[str, Any] | None:
         """One payment of the caller's user, or None: not found, or somebody else's."""
@@ -102,9 +115,16 @@ class BankClient:
     async def _get(self, caller: Caller, path: str) -> dict[str, Any] | None:
         token = await self._exchange(caller.token)
         if self._svid is not None and self._svid.refresh():
-            self._http = self._client()  # calls in flight finish on the old one
+            old = self._http
+            self._http = self._client()
+            if self._active.get(old, 0):
+                self._retired.add(old)
+            else:
+                await old.aclose()
+        client = self._http
+        self._active[client] = self._active.get(client, 0) + 1
         try:
-            resp = await self._http.get(path, headers={"Authorization": f"Bearer {token}"})
+            resp = await client.get(path, headers={"Authorization": f"Bearer {token}"})
             self._check_peer(resp)
             if resp.status_code == 404 and resp.headers.get("content-type", "").startswith("application/problem+json"):
                 return None
@@ -113,6 +133,8 @@ class BankClient:
             body = resp.json()
         except (httpx.HTTPError, ValueError) as e:
             raise UnavailableError(f"bank agent: {type(e).__name__}") from e
+        finally:
+            await self._release(client)
         if not isinstance(body, dict):
             raise UnavailableError("bank agent: unexpected body")
         return body
