@@ -55,7 +55,7 @@ class BundleTest(unittest.TestCase):
         for size in (0, 1, 65535, 65536, 200_000):
             with self.subTest(size=size):
                 body = bytes(i % 251 for i in range(size))
-                self.assertEqual(gzip.decompress(stored_gzip(body)) if size else b"", body)
+                self.assertEqual(gzip.decompress(stored_gzip(body)), body)
 
     def test_policy_inventory_covers_code_and_data(self) -> None:
         for name in ("extra.rego", "data/extra.json", "data/more/limits.yaml"):

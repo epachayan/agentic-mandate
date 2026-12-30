@@ -26,6 +26,8 @@ def stored_gzip(body: bytes) -> bytes:
     """Gzip with uncompressed blocks only (RFC 1951 3.2.4): a compressor's output differs between
     zlib builds, so compressed bytes would depend on the machine that built the release."""
     out = [b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"]
+    if not body:
+        out.append(struct.pack("<BHH", 1, 0, 0xFFFF))
     for start in range(0, len(body), 65535):
         block = body[start:start + 65535]
         final = start + 65535 >= len(body)
