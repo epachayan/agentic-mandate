@@ -16,7 +16,7 @@ import sys
 import httpx
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools" / "mandate-verify"))
+sys.path[:0] = [str(ROOT / "tools" / "mandate-verify"), str(ROOT / "contracts" / "tools")]
 import bank_response  # noqa: E402
 
 import mandate_verify  # noqa: E402
