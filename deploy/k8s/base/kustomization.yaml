@@ -9,6 +9,7 @@ resources:
   - bank-agent.yaml
   - trust.yaml
   - audit-monitor.yaml
+  - mcp.yaml
   - network-policies.yaml
   - otel-collector.yaml
 configMapGenerator:

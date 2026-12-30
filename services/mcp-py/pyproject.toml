@@ -1,0 +1,50 @@
+[project]
+name = "mandate-mcp"
+version = "1.0.0"
+description = "Mandate MCP server: lets another agent ask about a user's payments. It cannot pay."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+  "starlette>=0.46,<2",
+  "uvicorn>=0.30",
+  "httpx>=0.28,<0.29",
+  "pyjwt[crypto]>=2.10,<3",
+  "cryptography>=44",
+  "pydantic>=2.9,<3",
+  "pydantic-settings>=2.6,<3",
+  "prometheus-client>=0.21",
+  "structlog>=24.4",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+mandate-mcp = "mandate_mcp.__main__:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+
+[tool.ruff]
+extend = "../../ruff.toml"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+ignore_missing_imports = true

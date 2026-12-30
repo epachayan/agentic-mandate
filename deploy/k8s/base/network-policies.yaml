@@ -14,9 +14,9 @@ metadata:
   name: allow-dns-otel-nats-postgres
 spec:
   podSelector:
-    matchExpressions:   # the audit monitor needs neither a database nor NATS; it has its own policy
+    matchExpressions:   # the audit monitor and the MCP server need neither a database nor NATS; they have their own policies
       - { key: app.kubernetes.io/name, operator: Exists }
-      - { key: app.kubernetes.io/name, operator: NotIn, values: [audit-monitor] }
+      - { key: app.kubernetes.io/name, operator: NotIn, values: [audit-monitor, mcp-server] }
   policyTypes: [Egress]
   egress:
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
@@ -82,6 +82,9 @@ spec:
     # the operator Job (dispute evidence export, ADR D27); the bank refuses it on every other route
     - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: trust-operator } } }]
       ports: [{ port: 8443 }]
+    # the MCP server (ADR D39): payment status only; the bank refuses it on every other route
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: mcp-server } } }]
+      ports: [{ port: 8443 }]
   egress:
     - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: gateway } } }, { podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }]
       ports: [{ port: 8443 }]
@@ -139,6 +142,26 @@ spec:
   policyTypes: [Ingress, Egress]
   egress:
     - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: trust-authority } } }, { podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } } }]
+      ports: [{ port: 8443 }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
+      ports: [{ port: 8443 }]
+---
+# The MCP server: other agents reach it through the ingress; it reaches the bank agent and Keycloak, not the
+# gateway, the trust authority, a database, NATS or the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-server
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-server } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+      ports: [{ port: 8080 }]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: bank-agent } } }]
       ports: [{ port: 8443 }]
     - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }, namespaceSelector: {} }]
       ports: [{ port: 8443 }]

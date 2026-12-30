@@ -87,6 +87,15 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
         }
     }
 
+    public Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<Payment>>(_payments.Values.Where(x => x.Subject == subject)
+                .OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id, StringComparer.Ordinal).Take(limit).ToList());
+        }
+    }
+
     public Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct)
     {
         lock (_lock)

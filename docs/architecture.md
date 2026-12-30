@@ -17,6 +17,7 @@ and email with a signed receipt.
 | **orchestrator** | Python, LangGraph | the conversation and workflow state, account links (realm refresh tokens), the LLM | Google tokens, bank credentials, signing keys |
 | **trust-authority** | Go | agent certificates (online intermediate CA key), revocation list, hash-chained audit log with a Merkle tree | approval, receipt or bank keys, any path to the bank, the ability to pay |
 | **bank-agent** | C#, ASP.NET Core | payee and mandate registry, payment execution, spend limits, receipts and the bank's Open Banking credentials | Google tokens, WhatsApp credentials, the approval key |
+| **mcp-server** | Python | the MCP endpoint through which other agents read payment status (ADR D39) | any scope that can pay, a path to the gateway or the trust authority, account numbers |
 
 Each service holds the secrets for the systems it talks to. These boundaries constrain a
 compromised orchestrator while the gateway, bank agent, registry and policy remain trusted.

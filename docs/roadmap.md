@@ -25,11 +25,13 @@ the same merge.
 | 3 OWASP mapping | merged; rechecked after tasks 2 and 4 | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35`, `docs/recheck-after-d36` | nothing | nobody |
 | 4 Verdicts per question (D38) | merged, reviewed by both | `feat/task-4-verdicts`, `fix/task-4-review` | nothing | nobody |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
-| 6 MCP server | design proposed ([draft](drafts/mcp-server.md)), no code | `docs/tasks-6-7-designs` | three questions in the draft | owner; Codex reviews the draft |
+| 6 MCP server, read-only (D39) | merged; nobody but its author has reviewed it | `feat/task-6-mcp-server` | the review; paying over MCP needs its own decision | Codex reviews |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
 | 7 Monitor trial in a cluster | merged; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | review of the new policy | Codex reviews |
-| 7 Timestamps, external bank response | design proposed ([draft](drafts/external-evidence.md)), no code | `docs/tasks-6-7-designs` | four questions in the draft | owner; Codex reviews the draft |
+| 7 External bank's signed answer (D40) | merged; nobody but its author has reviewed it | `feat/task-7-bank-response` | the review; a trial against a real bank's signatures | Codex reviews |
+| 7 Timestamps on tree heads | deferred ([draft](drafts/external-evidence.md)) | none | the owner chooses a timestamp authority | owner |
+| Refuse a log that ends before the payment was accepted (D38) | merged; nobody but its author has reviewed it | `fix/log-head-before-acceptance` | the review | Codex reviews |
 | 8 Hostile-custodian demo | merged; Codex has not reviewed it | `feat/task-8-hostile-custodian` | the review | Codex reviews |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
 | RFC 8693 comparison (`docs/drafts/delegation-tokens.md`) | merged; owner decided to keep certificates | `docs/rfc8693-comparison` | nothing | nobody |
@@ -68,8 +70,8 @@ this merge.
 
 | Task | Item | Why | Done when |
 |---|---|---|---|
-| 6 | MCP server for Mandate: read-only status first, authorization per tool | other agents could ask about payments without a new integration | the status tool follows the current MCP authorization specification; payment tools only after a review |
-| 7 | External evidence: RFC 3161 timestamps on tree heads, the deployed monitor (done, ADR D37), the external bank's response in the bundle | today's evidence rests on Mandate's own keys and clocks | each item is in the evidence contract and checked by mandate-verify |
+| 6 | MCP server for Mandate: read-only status first (done, ADR D39), authorization per tool | other agents could ask about payments without a new integration | the status tool follows the current MCP authorization specification; payment tools only after a review |
+| 7 | External evidence: RFC 3161 timestamps on tree heads, the deployed monitor (done, ADR D37), the external bank's response in the bundle (done, ADR D40) | today's evidence rests on Mandate's own keys and clocks | each item is in the evidence contract and checked by mandate-verify |
 | 8 | Hostile-custodian demo: bank database or receipt key compromised | shows the limits of the evidence honestly | the demo states what still stands and what cannot be determined |
 
 Not in scope: Ethereum anchoring, a SCITT service, A2A, DPoP, CIBA, Shared Signals.

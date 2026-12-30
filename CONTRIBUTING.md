@@ -21,6 +21,7 @@ README. A pull request should pass:
 | Gateway (Go) | `go vet ./... && go test -race ./...` in `services/gateway-go` |
 | Trust authority (Go) | `go vet ./... && go test -race ./...` in `services/trust-go` |
 | Orchestrator (Python) | `pytest -q` in `services/orchestrator-py` |
+| MCP server (Python) | `pytest -q` in `services/mcp-py` |
 | Bank agent (.NET) | `dotnet run --project tests/Mandate.Bank.Tests` in `services/bank-agent-cs` |
 | Policy (Rego) | `opa fmt --fail policy && opa test --coverage --threshold 95 policy/payments.rego policy/payments_test.rego` |
 | End to end | `./tests/e2e/rancher.ps1 -Full` (Windows) or see [tests/e2e/README.md](tests/e2e/README.md) |

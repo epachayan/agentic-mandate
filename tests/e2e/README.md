@@ -39,7 +39,7 @@ tests/e2e/run.sh && python3 tests/e2e/journey.py; tests/e2e/stop.sh   # or: make
 |---|---|
 | `rancher.ps1` / `rancher.sh` | container launcher for Rancher Desktop (docker or nerdctl) |
 | `full.sh` | all service suites with real infrastructure, then the journey |
-| `run.sh` / `stop.sh` | start / stop the four services and the fakes |
+| `run.sh` / `stop.sh` | start / stop the five services and the fakes |
 | `journey.py` | the user journey and trust-layer checks with assertions |
 | `world.py` | fakes for external APIs |
 | `pki.py` | generates a throwaway SPIFFE trust domain and SVIDs |

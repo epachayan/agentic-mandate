@@ -41,7 +41,7 @@ jobs:
       - run: for m in libs/go services/trust-go services/gateway-go; do (cd $m && govulncheck ./...) || exit 1; done
       - uses: actions/setup-python@v7
         with: { python-version: "3.13" }
-      - run: pip install pip-audit && cd services/orchestrator-py && pip-audit .
+      - run: pip install pip-audit && (cd services/orchestrator-py && pip-audit .) && (cd services/mcp-py && pip-audit .)
       - uses: actions/setup-dotnet@v6
         with: { dotnet-version: "10.0.x" }
       - run: dotnet list services/bank-agent-cs/tests/Mandate.Bank.Tests package --vulnerable --include-transitive | tee vuln.txt && ! grep -qiE "critical|high" vuln.txt
@@ -153,6 +153,17 @@ jobs:
       - run: pytest -q
         env: { MANDATE_TEST_PG_URL: "postgresql://postgres@localhost:5432/orch_test" }
 
+  mcp:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: services/mcp-py } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -e '.[test]' mypy==2.4.1
+      - run: mypy
+      - run: pytest -q
+
   contracts:
     runs-on: ubuntu-24.04
     needs: [gateway, trust, bank-agent]
@@ -174,7 +185,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-24.04
-    needs: [policy, libs-go, gateway, trust, bank-agent, orchestrator, contracts]
+    needs: [policy, libs-go, gateway, trust, bank-agent, orchestrator, mcp, contracts]
     services:
       postgres: { image: "postgres:16", env: { POSTGRES_HOST_AUTH_METHOD: trust }, ports: ["55432:5432"],
                   options: "--health-cmd pg_isready --health-interval 2s --health-retries 30" }
@@ -188,7 +199,7 @@ jobs:
         with: { python-version: "3.13" }
       - uses: open-policy-agent/setup-opa@v2.4.0
         with: { version: 1.10.1 }
-      - run: pip install -e 'services/orchestrator-py[test]' python-multipart && sudo apt-get install -y postgresql-client
+      - run: pip install -e 'services/orchestrator-py[test]' -e services/mcp-py python-multipart && sudo apt-get install -y postgresql-client
       - name: infrastructure
         run: |
           docker run -d --name nats -p 54222:4222 nats:2.12 -js
@@ -210,7 +221,7 @@ jobs:
         # The Go services build from the repository root because they import libs/go.
         svc: [{ name: gateway, dir: services/gateway-go, context: "." }, { name: orchestrator, dir: services/orchestrator-py, context: services/orchestrator-py },
               { name: bank-agent, dir: services/bank-agent-cs, context: services/bank-agent-cs }, { name: trust, dir: services/trust-go, context: "." },
-              { name: audit-monitor, dir: tools/audit-monitor, context: "." }]
+              { name: audit-monitor, dir: tools/audit-monitor, context: "." }, { name: mcp, dir: services/mcp-py, context: services/mcp-py }]
     steps:
       - uses: actions/checkout@v7
       # Provenance and SBOM attestations need a BuildKit (docker-container) builder.

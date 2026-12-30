@@ -58,6 +58,7 @@ public static class BankApp
         {
             app.Use(InternalPortOnly.Middleware(new Uri(opts.InternalUrl).Port)); // tests bind one URL of their own
         }
+        app.Use(StatusReaderOnly.Middleware(opts));
         app.UseAuthentication();
         app.UseAuthorization();
         Endpoints.Map(app);
@@ -98,7 +99,7 @@ public static class BankApp
                 {
                     ServerCertificateSelector = (_, _) => svid.Current,
                     ClientCertificateMode = ClientCertificateMode.RequireCertificate,
-                    ClientCertificateValidation = (cert, _, _) => svid.ValidatePeer(cert, [.. opts.AllowedCallerIds, .. opts.EvidenceOperatorIds], out _),
+                    ClientCertificateValidation = (cert, _, _) => svid.ValidatePeer(cert, [.. opts.AllowedCallerIds, .. opts.EvidenceOperatorIds, .. opts.StatusReaderIds], out _),
                     SslProtocols = System.Security.Authentication.SslProtocols.Tls13,
                 });
             });

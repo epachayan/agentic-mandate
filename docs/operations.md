@@ -190,6 +190,20 @@ lost, they are polled again. Keep old keys for as long as evidence must be check
 
 Deploy the verifier that accepts evidence version 4 before the bank agent. Migration 0006 only adds nullable columns.
 
+### Registering an MCP client (ADR D39)
+
+An MCP client is another agent that may ask about payments. Register only one whose operator you know: it sees the payments of
+every user who signs in and consents.
+
+1. Once per environment: put the MCP server's private key in the secret `mcp-server-client-key` (`key.pem`), publish its
+   public key as a JWKS, and check that `Bank__StatusReaderIds__0` names the MCP server's SPIFFE ID.
+2. Run `deploy/keycloak/configure.py` with `--mcp-jwks-url <JWKS URL>` and `--mcp-client <client id>=<redirect URI>` (repeat for
+   each client). The client is public, needs PKCE, and may ask for `payments:status` only.
+3. Add the client id to `MANDATE_MCP_ALLOWED_CLIENTS` and roll out. Give the client the address `https://<host>/mcp`.
+
+*To stop a client:* remove it from that list and roll out, and disable it in Keycloak. The delegation kill switch does not
+affect reading.
+
 ### Database migrations
 Each service ships `migrate` as a command and a PreSync Job; migrations run under an advisory
 lock, are forward-only, and must be backward compatible with the running version (expand →

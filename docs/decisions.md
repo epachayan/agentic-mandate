@@ -814,6 +814,43 @@ genuine certificate that forbids the payment. Failing the exit code on a contrad
 receipt for a rejected payment is valid evidence. Hiding the two unanswerable questions: they prevent the
 most likely misreading.
 
+## MCP server (D39)
+
+*D39 (owner 2026-12-30). Other agents may ask about a user's payments over MCP, through a separate service that cannot
+pay. Paying over MCP stays out of scope until a separate review.*
+
+**Problem.** Another agent that the user trusts cannot ask "was this bill paid?" without a custom integration. An agent
+that cannot ask may pay the bill a second time.
+
+**Source.** [MCP specification 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization),
+read on 2026-12-30. A server must publish protected resource metadata (RFC 9728), accept only tokens issued for it, never pass
+a client's token on, and check `Origin`. The protocol is stateless.
+
+**Decision.**
+
+1. *A fifth service*, `services/mcp-py`, with its own SPIFFE identity. Not a route on the orchestrator, which holds refresh
+   tokens and can pay.
+2. *Two tools*, `payment_status` and `list_recent_payments`. They return status and its meaning, amount, currency, payee name and
+   times. No account number, receipt, reason or reference text: the reference comes from an email and could carry
+   instructions to the calling agent.
+3. *An unfinished payment and an outage both say "do not pay again"* (ADR D35). An outage is never "no such payment".
+4. *Two scopes.* A client gets `payments:status`, which is good at this server only. The server exchanges it for
+   `payments:read`, which only its own client holds. One scope for both would have given clients tokens for the bank agent.
+5. *Two routes at the bank agent*, under `/v1/payment-status`, for the identities in `Bank:StatusReaderIds` (none by default)
+   with that client and scope. A status reader is refused on every other route before its token is read, so a stolen agent
+   token does not help it. Start-up refuses a reader that is also an agent or an operator.
+6. *The user is the token's `sub`.* No tool takes a user id.
+7. *Clients are registered by hand* in Keycloak and in `MANDATE_MCP_ALLOWED_CLIENTS`. The user consents at sign-in.
+8. *The protocol is hand-written* (`protocol.py`): three methods, one message per request. Only version 2026-07-28 is served.
+
+**Rejected.** Giving the server the orchestrator's identity or `payments:initiate`. A run certificate: it is not a run, and
+certificates carry authority to act. Dynamic client registration.
+
+**Limits.** A client the user has authorised sees that user's payments while its token lives (five minutes, renewed while the
+session lasts). The kill switch does not stop reading; disabling the user or the client in Keycloak does. The payee name is the
+registry's text and reaches the calling model. There is no rate limit of its own. Tried with the journey's own client, not
+with a published MCP client.
+
 ## The external bank's signed answer (D40)
 
 *D40 (owner 2026-12-30). When the external bank signs its answer about a payment, the bank agent verifies it, keeps

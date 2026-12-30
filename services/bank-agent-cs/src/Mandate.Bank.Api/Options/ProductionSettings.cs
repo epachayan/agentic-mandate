@@ -57,6 +57,11 @@ public static class ProductionSettings
         {
             errors.Add("Bank:VrpRequireSignedResponses needs Bank:VrpResponseJwksFile");
         }
+        if (opts.StatusReaderIds.Intersect([.. opts.AllowedCallerIds, .. opts.EvidenceOperatorIds], StringComparer.Ordinal).Any() ||
+            opts.StatusReaderAgents.Intersect([.. opts.AllowedAgents, .. opts.EvidenceAgents], StringComparer.Ordinal).Any())
+        {
+            errors.Add("Bank:StatusReaderIds and Bank:StatusReaderAgents may not name an agent or an operator (ADR D39)");
+        }
         if (!IsStrict(environmentName))
         {
             return errors;
