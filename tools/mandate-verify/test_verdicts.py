@@ -101,7 +101,7 @@ class VerdictTest(unittest.TestCase):
     def test_records_bound(self) -> None:
         self.expect(self.w.bundle(), "records_bound", SETTLED, "all_records_agree", set())
         without = self.expect(self.without_approval(), "records_bound", SETTLED, "all_records_agree", set())
-        self.assertIn("when a verified and bound approval assertion is present", without.question.source)
+        self.assertIn("if an approval assertion authenticates", without.question.source)
         self.expect(self.approval(self.w.bundle(), intent_hash="A" * 43), "records_bound", CONTRADICTED, "approval_intent_hash_differs",
                     {"intent_mismatch"})
         self.expect(self.receipt(self.w.bundle(), jti="pay_2"), "records_bound", CONTRADICTED, "receipt_jti_differs", {"receipt_invalid"})
