@@ -886,6 +886,8 @@ it only shows which account the bank says it paid. Whoever pins the wrong keys b
 changes its keys before the file is updated, payments become unresolved, not failed.
 
 A bank that rewrites the account number or its scheme in its answer leaves its payments unresolved; try its sandbox first.
+A legacy payment without a saved creditor snapshot cannot prove which account was sent. A status poll does not borrow
+today's registry account to fill that gap; its signed answer stays unusable until operator reconciliation.
 A repeated genuine answer about the same payment is accepted: the signature time is not compared with a clock.
 An unsigned answer is used without comparing its terms, as before.
 

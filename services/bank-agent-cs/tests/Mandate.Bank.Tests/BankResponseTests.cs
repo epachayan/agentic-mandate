@@ -179,7 +179,7 @@ public sealed class BankResponseTests
         Assert.Equal(new ExpectedPayment(p.EndToEndId, p.Intent, p.Creditor), bank.Expected.Single(), "references, terms and the payee snapshot");
         Assert.True(p.Creditor is not null && p.Creditor.Identification != "CHANGED-SINCE", "the account at acceptance");
 
-        // A payment from before the snapshot falls back to the registry, and to nothing when the payee is gone.
+        // A payment from before the snapshot cannot prove which account was sent, even when today's registry has one.
         foreach (var known in new[] { true, false })
         {
             var legacy = p with { Status = PaymentStatus.Submitted, BankPaymentId = "vrp-1", Creditor = null, InitiationJson = null };
@@ -189,7 +189,7 @@ public sealed class BankResponseTests
             }
             bank.Polls.Enqueue(_ => new BankResult(BankOutcome.Pending, "vrp-1", null));
             await processor.ProcessAsync(legacy, CancellationToken.None);
-            Assert.Equal(known ? "CHANGED-SINCE" : null, bank.Expected[^1].Creditor?.Identification, known ? "registry account" : "no account");
+            Assert.True(bank.Expected[^1].Creditor is null, known ? "today's registry is not the accepted account" : "no account");
         }
     }
 

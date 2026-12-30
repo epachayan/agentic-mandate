@@ -18,8 +18,9 @@ first send still requires an active payee and authorised, unexpired mandate. If 
 is unknown, every retry uses the snapshot and original idempotency key rather than
 mutable registry data, for at most 23 hours after the first send. A payment that may have reached
 the bank is never marked failed without the bank's word: it becomes `unresolved` until a poll or an
-operator (`POST /v1/payments/{id}/reconciliation`) supplies the answer (ADR D35). Legacy rows without a snapshot retain registry lookup and need manual
-reconciliation if that data is missing.
+operator (`POST /v1/payments/{id}/reconciliation`) supplies the answer (ADR D35). Legacy rows without a snapshot retain registry lookup for a send and need manual
+reconciliation if that data is missing. A signed status poll for a legacy row without a saved creditor snapshot cannot
+be bound to the account sent earlier; today's registry is not used as a substitute, and the outcome stays open.
 
 ## Build and test
 

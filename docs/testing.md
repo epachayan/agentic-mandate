@@ -143,7 +143,7 @@ late resubmission shows up as a second payment.
 | Postgres: constraints, round trip, one answer wins, migration backfill | `Postgres_keeps_an_unresolved_payment_until_the_bank_answers`, `Postgres_migration_treats_claimed_payments_as_possibly_sent` (`IntegrationTests.cs`) |
 | The user is told "not known", then the bank's answer | `test_unresolved_payment_is_reported_as_unknown_then_as_the_bank_answers` (`test_workflow.py`) |
 | Late messages carry a new notify-only certificate | `test_late_messages_get_a_new_notify_only_certificate`, `test_late_message_survives_a_trust_outage_without_a_new_certificate` (`test_delegation.py`) |
-| The external bank's signed answer: signature, pinned keys, right payment and terms (references, consent, amount, currency, payee account) after a send and on a poll, stored whole, compared with the receipt (ADR D40) | `BankResponseTests` (8 tests, one on Postgres), `test_bank_response.py`; every rule removed in turn fails a test |
+| The external bank's signed answer: signature, pinned keys, right payment and terms (references, consent, amount, currency, payee account) after a send and on a poll, stored whole, compared with the receipt (ADR D40); a legacy poll without a saved account does not trust today's registry | `BankResponseTests` (8 tests, one on Postgres), including `A_poll_expects_the_payment_as_it_was_accepted`; `test_bank_response.py`; every rule removed in turn fails a test |
 | mandate-verify never reports an unresolved payment as an outcome | `test_unresolved_is_not_reported_as_an_outcome`, `test_operator_resolution_is_named_and_complete` |
 
 24 mutations (each rule above removed in a disposable copy, 2026-12-29) each made a named test fail.
