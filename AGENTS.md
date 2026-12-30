@@ -5,7 +5,7 @@ for agent rules; human contributors follow the same rules through CONTRIBUTING.m
 
 ## What this repo is
 Mandate: a reference system for an AI agent that acts for a user over WhatsApp, email and a bank.
-Four services and their shared code:
+Five services and their shared code:
 
 | Path | What | Language |
 |---|---|---|
@@ -13,6 +13,7 @@ Four services and their shared code:
 | `services/orchestrator-py` | the agent: a LangGraph workflow (the model extracts, code decides) | Python |
 | `services/bank-agent-cs` | the bank agent: payments, payee registry, OPA policy beside the money | C# |
 | `services/trust-go` | the trust authority: agent certificates, revocation, audit log | Go |
+| `services/mcp-py` | the MCP server: other agents read payment status; it cannot pay (ADR D39) | Python |
 | `libs/go` | Go code the gateway and the trust authority share (ADR D28) | Go |
 | `contracts/` | wire contracts, schemas, golden vectors and the reference verifier | JSON, Python |
 | `policy/` | OPA policy for payments | Rego |
@@ -75,6 +76,7 @@ docs/decisions.md (all ADRs), and CONTRIBUTING.md "Code structure and naming" (A
 | Trust authority | `make trust` (MANDATE_TEST_PG_DSN for the Postgres store tests) |
 | Bank agent | `make bank` (MANDATE_TEST_PG, MANDATE_TEST_OPA_URL for integration tests) |
 | Orchestrator | `make orchestrator` (MANDATE_TEST_PG_URL) |
+| MCP server | `make mcp` |
 | Contracts, vectors, differential | `make contracts`, `make delegation-diff` |
 | Everything unit-level | `make test` |
 | Static checks | `make lint` (ruff, mypy, golangci-lint, dotnet format), `make audit` |

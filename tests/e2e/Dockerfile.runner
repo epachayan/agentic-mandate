@@ -13,6 +13,7 @@ COPY services/orchestrator-py/pyproject.toml services/orchestrator-py/README.md 
 COPY services/orchestrator-py/src services/orchestrator-py/src
 RUN python3 -m venv /opt/venv && pip install --disable-pip-version-check './services/orchestrator-py[test]' python-multipart
 COPY . .
+RUN pip install --disable-pip-version-check ./services/mcp-py
 RUN cd services/gateway-go && go build ./cmd/gateway
 RUN cd services/trust-go && go build ./cmd/trust
 RUN dotnet build services/bank-agent-cs/src/Mandate.Bank.Api --nologo -v quiet

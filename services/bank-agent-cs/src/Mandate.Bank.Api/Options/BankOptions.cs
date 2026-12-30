@@ -17,6 +17,10 @@ public sealed class BankOptions
     /// <summary>Operators who may export dispute evidence (ADR D27): mTLS peer IDs and token clients.</summary>
     public string[] EvidenceOperatorIds { get; set; } = ["spiffe://mandate.internal/ns/mandate/sa/trust-operator"];
     public string[] EvidenceAgents { get; set; } = ["mandate-operator"];
+    /// <summary>Who may read payment status and nothing else (ADR D39): the MCP server's mTLS peer ID and token
+    /// client. No reader unless one is configured.</summary>
+    public string[] StatusReaderIds { get; set; } = [];
+    public string[] StatusReaderAgents { get; set; } = ["mandate-mcp"];
     public string GatewayJwksUrl { get; set; } = "";
     public string[] GatewayServerIds { get; set; } = ["spiffe://mandate.internal/ns/mandate/sa/gateway"];
     public string ApprovalIssuer { get; set; } = "https://gateway.mandate.internal";

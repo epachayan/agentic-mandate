@@ -218,6 +218,8 @@ Scope → audience mapping (enforced by Keycloak client scopes, `deploy/keycloak
 | `channel:system` | gateway | link invites (client credentials, no user) |
 | `payees:read` | bank-agent | list payees and mandates |
 | `payments:initiate` | bank-agent | evaluate, submit, read payments |
+| `payments:status` | mandate-mcp | another agent asks the MCP server about payments (ADR D39) |
+| `payments:read` | bank-agent | the MCP server reads payment status; it cannot pay |
 
 ---
 
@@ -1016,7 +1018,7 @@ flowchart TB
 | Hardening | non-root, read-only root filesystem, all capabilities dropped, seccomp RuntimeDefault, no service-account token mount |
 | Secrets | projected volumes from Secrets managed by External Secrets; `*_FILE` env convention |
 | Schema | `migrate` Jobs as PreSync hooks; services also migrate on start under an advisory lock |
-| Exposure | two ingresses with exact paths: `/webhooks/whatsapp`, `/oauth/google/callback` (gateway) and `/link/` (orchestrator) |
+| Exposure | three ingresses: `/webhooks/whatsapp`, `/oauth/google/callback` (gateway), `/link/` (orchestrator), `/mcp` and its OAuth metadata (MCP server) |
 
 ### 11.3 Delivery pipeline
 
@@ -1058,6 +1060,7 @@ file-path settings (bank-agent), so they come from mounted files, not literal en
 | gateway | none | `DATABASE_URL`, `NATS_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL`, `WHATSAPP_*`, `APPROVAL_SIGNING_KEY`, `CREDENTIAL_KEKS`, `GOOGLE_*`, `SMTP_*`, `LINK_BASE_URL` | `internal/config/config.go` |
 | orchestrator | `MANDATE_` | `DATABASE_URL`, `OIDC_*`, `CLIENT_*`, `LINK_*`, `PUBLIC_BASE_URL`, `VAULT_*`, `GATEWAY_URL`, `BANK_URL`; `ANTHROPIC_API_KEY` | `config.py` |
 | bank-agent | `Bank__`, `ConnectionStrings__Bank` | `Issuer`, `GatewayJwksUrl`, `ReceiptSigningKeyFile`, `Vrp*`, `NatsUrl` | `BankApp.cs` (`BankOptions`) |
+| mcp-server | `MANDATE_MCP_` | `RESOURCE_URL`, `ALLOWED_CLIENTS`, `OIDC_*`, `CLIENT_*`, `BANK_URL` | `services/mcp-py`, `config.py` |
 
 Production guards refuse insecure settings at start-up: `insecure-dev` SVID mode, plaintext SMTP,
 non-https link URLs, and secret-based client authentication in the orchestrator.

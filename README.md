@@ -44,7 +44,8 @@ Terms used below:
 
 ## Services
 
-Three services in three languages, plus a trust authority for the agents themselves, joined by proven standards:
+Three services in three languages, plus a trust authority for the agents themselves and a read-only MCP server for other
+agents, joined by proven standards:
 
 | | Language | Role | Holds |
 |---|---|---|---|
@@ -52,6 +53,7 @@ Three services in three languages, plus a trust authority for the agents themsel
 | [`services/orchestrator-py`](services/orchestrator-py) | Python 3.12+, LangGraph | durable workflow, account linking, LLM extraction | realm refresh tokens, LLM key |
 | [`services/trust-go`](services/trust-go) | Go 1.27 | Agent Trust Layer: per-run and per-payment agent certificates, revocation (kill switch), hash-chained audit with a Merkle tree (signed tree heads) | intermediate CA key, revocation-list signing key |
 | [`services/bank-agent-cs`](services/bank-agent-cs) | C# / .NET 10 | payee & mandate registry, OPA policy, Open Banking VRP payments, signed receipts | receipt key, Open Banking certificates |
+| [`services/mcp-py`](services/mcp-py) | Python 3.12+ | MCP server: another agent asks whether a bill was paid; it cannot pay (ADR D39) | its own client key for Keycloak |
 
 ```mermaid
 flowchart LR
@@ -62,6 +64,8 @@ flowchart LR
   B -- CloudEvents / NATS JetStream --> O
   B --> P[OPA policy]
   B -- FAPI-style VRP --> X[(Bank)]
+  A([Another agent]) -- MCP, read-only --> MC[mcp server<br/>Python]
+  MC -- mTLS + read-only token --> B
   O -. extraction only .-> L[LLM]
   G <--> M[(Gmail)]
 ```
@@ -127,7 +131,7 @@ tools. For those use the container launcher under [Test](#test).
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate     # Python 3.12+
-pip install -e './services/orchestrator-py[test]'  # also covers the contract and evidence tools
+pip install -e './services/orchestrator-py[test]' -e './services/mcp-py[test]'  # also covers the contract and evidence tools
 make test        # policy, all services, shared Go, contracts, differential and evidence
 make k8s         # render the production Kubernetes overlay
 ```
@@ -139,7 +143,7 @@ Integration tests skip unless their `MANDATE_TEST_*` variables are set (see
 Google, the LLM API, the bank, SMTP); Postgres, NATS, OPA, Keycloak and SPIFFE mTLS are real.
 
 **Everything, in containers (recommended):** runs every suite against real Postgres, NATS, OPA
-and Keycloak, then the full user journey across all four services.
+and Keycloak, then the full user journey across all five services.
 
 ```powershell
 # Windows with Rancher Desktop
@@ -153,7 +157,7 @@ make e2e
 ```
 
 Logs and results land in `artifacts/e2e/`. See [tests/e2e/README.md](tests/e2e/README.md).
-The full launcher runs gateway, trust, bank, orchestrator, policy, contracts, differential,
+The full launcher runs gateway, trust, bank, orchestrator, MCP server, policy, contracts, differential,
 evidence and journey/demo suites. Run `make libs-go` separately for the shared Go module.
 Current release-check results, skips and mutation evidence are in
 [docs/publication-readiness.md](docs/publication-readiness.md); the suite descriptions below are
@@ -167,8 +171,9 @@ not a claim that every integration test ran in every environment.
 | Trust authority (Go) | Issuance, revocation, audit/Merkle proofs, memory/Postgres store and Go-issued interop fixtures |
 | Bank agent (C#) | Approval/display and replay, policy, settlement, Postgres concurrency, HTTP, Go interop and delegation |
 | Orchestrator (Python) | Deterministic model-output guards, graph durability, account linking and delegation |
+| MCP server (Python) | Client tokens, protocol rules, tool answers, token exchange and mTLS to the bank agent |
 | Contracts | 152 delegation golden vectors, three-way differential over 844 cases, emitted event schemas and Go certificate interop |
-| End to end | User journey and trust-layer cases across four services over mTLS; separate rogue-agent demo |
+| End to end | User journey, MCP and trust-layer cases across five services over mTLS; separate rogue-agent demo |
 | Evidence verifier | Valid and broken v1 to v4 bundles, RFC 9162 inclusion/consistency and Go audit interop |
 
 ## Repository layout
@@ -176,7 +181,7 @@ not a claim that every integration test ran in every environment.
 ```text
 contracts/      event schemas, token formats, canonical intent + golden vectors, validators
 policy/         payments.rego (+ tests, operator config)            → policy/README.md
-services/       gateway-go · orchestrator-py · bank-agent-cs · trust-go (each with Dockerfile, tests, README)
+services/       gateway-go · orchestrator-py · bank-agent-cs · trust-go · mcp-py (each with Dockerfile, tests, README)
 libs/go/        Go code shared by gateway-go and trust-go: delegation verifier, auth, SPIFFE TLS, telemetry
 deploy/         keycloak realm setup · k8s (kustomize) · compose    → deploy/README.md
 tests/e2e/      PKI generator, fakes for external APIs, launchers, journey driver

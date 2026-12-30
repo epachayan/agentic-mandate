@@ -53,6 +53,10 @@ class NetworkPolicyTest(unittest.TestCase):
         """Invariant 5: the trust authority must not be able to pay."""
         self.assertNotIn(("trust-authority", "bank-agent"), {edge[:2] for edge in edges(self.policies, "egress")})
 
+    def test_the_mcp_server_reaches_the_bank_agent_only(self) -> None:
+        """ADR D39: a public service that can only read payment status."""
+        self.assertEqual({to for source, to, _ in edges(self.policies, "egress") if source == "mcp-server"}, {"bank-agent"})
+
 
 if __name__ == "__main__":
     unittest.main()

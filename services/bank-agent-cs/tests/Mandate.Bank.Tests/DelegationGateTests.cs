@@ -277,6 +277,7 @@ public sealed class CountingStore(InMemoryStore inner) : IPaymentStore, IRegistr
     public Task<IdempotencyRecord?> FindIdempotencyAsync(string subject, string key, CancellationToken ct) => Touch(inner.FindIdempotencyAsync(subject, key, ct));
     public Task<CreateOutcome> CreateAcceptedAsync(NewPayment req, CancellationToken ct) => Touch(inner.CreateAcceptedAsync(req, ct));
     public Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct) => Touch(inner.GetAsync(subject, paymentId, ct));
+    public Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct) => Touch(inner.ListRecentAsync(subject, limit, ct));
     public Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct) => Touch(inner.PeriodSpentAsync(subject, mandateId, periodStart, ct));
     public Task<int> PriorSettledPaymentsAsync(string subject, string payeeId, CancellationToken ct) => Touch(inner.PriorSettledPaymentsAsync(subject, payeeId, ct));
     public Task<Payee?> GetPayeeAsync(string subject, string payeeId, CancellationToken ct) => Touch(inner.GetPayeeAsync(subject, payeeId, ct));

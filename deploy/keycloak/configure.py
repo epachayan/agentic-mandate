@@ -40,6 +40,10 @@ SCOPES = {  # client scope -> audience it unlocks
 # and recording the bank's answer about an unresolved payment (ADR D35).
 OPERATOR_ONLY = {"delegations:revoke_any", "evidence:read", "payments:reconcile"}
 AGENT_SCOPES = [s for s in SCOPES if s not in OPERATOR_ONLY]
+# The MCP server (ADR D39). A client asks for payments:status, which is good at the MCP server only; the server
+# exchanges it for payments:read, which only its own client holds and which cannot pay.
+MCP_SERVER = "mandate-mcp"
+MCP_CLIENT_SCOPE, MCP_BANK_SCOPE = "payments:status", "payments:read"
 OPERATOR_SCOPES = ["delegations:revoke", "delegations:revoke_any", "evidence:read", "payments:reconcile"]
 
 
@@ -47,7 +51,7 @@ class Admin:
     def __init__(self, base: str, user: str, password: str) -> None:
         self.base = base.rstrip("/")
         tok = httpx.post(f"{self.base}/realms/master/protocol/openid-connect/token",
-                         data={"grant_type": "password", "client_id": "admin-cli", "username": user, "password": password}).json()
+                         data={"grant_type": "password", "client_id": "admin-cli", "username": user, "password": password}, timeout=30).json()
         self.h = httpx.Client(base_url=f"{self.base}/admin/realms", headers={"Authorization": f"Bearer {tok['access_token']}"}, timeout=30)
 
     def get(self, path: str, **params):
@@ -84,10 +88,11 @@ def ensure_realm(a: Admin) -> None:
     a.put(f"/{REALM}/users/profile", profile)
 
 
-def ensure_scope(a: Admin, name: str, audience: str | None, mappers: list[dict] | None = None) -> str:
+def ensure_scope(a: Admin, name: str, audience: str | None, mappers: list[dict] | None = None, consent: str | None = None) -> str:
     existing = {s["name"]: s for s in a.get(f"/{REALM}/client-scopes")}
     body = {"name": name, "protocol": "openid-connect",
-            "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"}}
+            "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true" if consent else "false",
+                           "consent.screen.text": consent or ""}}
     if name not in existing:
         a.post(f"/{REALM}/client-scopes", body)
         existing = {s["name"]: s for s in a.get(f"/{REALM}/client-scopes")}
@@ -120,6 +125,43 @@ def ensure_client(a: Admin, client_id: str, body: dict) -> str:
     return found[0]["id"]
 
 
+def set_client_scopes(a: Admin, cid: str, default: set[str], optional: set[str]) -> None:
+    """Exactly these scopes: Keycloak gives every new client the realm's defaults (email, profile, phone, ...)."""
+    by_name = {s["name"]: s["id"] for s in a.get(f"/{REALM}/client-scopes")}
+    for kind, want in (("default", default), ("optional", optional)):
+        path = f"/{REALM}/clients/{cid}/{kind}-client-scopes"
+        have = {s["name"] for s in a.get(path)}
+        for name in have - want:
+            a.h.delete(f"{path}/{by_name[name]}").raise_for_status()
+        for name in want - have:
+            a.put(f"{path}/{by_name[name]}", {})
+
+
+def ensure_mcp(a: Admin, jwks_url: str | None, secret: str | None, clients: list[str]) -> None:
+    """The MCP server's client, its two scopes and the MCP clients an operator registers (name=redirect_uri)."""
+    server = {"enabled": True, "publicClient": False, "protocol": "openid-connect", "standardFlowEnabled": False,
+              "directAccessGrantsEnabled": False, "implicitFlowEnabled": False, "serviceAccountsEnabled": False,
+              "fullScopeAllowed": False, "attributes": {"standard.token.exchange.enabled": "true",
+                                                        "standard.token.exchange.enableRefreshRequestedTokenType": "NO"}}
+    if jwks_url:
+        server["clientAuthenticatorType"] = "client-jwt"
+        server["attributes"].update({"use.jwks.url": "true", "jwks.url": jwks_url, "token.endpoint.auth.signing.alg": "ES256"})
+    else:
+        server["clientAuthenticatorType"] = "client-secret"
+        server["secret"] = secret
+    sid = ensure_client(a, MCP_SERVER, server)
+    ensure_scope(a, MCP_CLIENT_SCOPE, MCP_SERVER, consent="See the status of your Mandate payments. It cannot pay.")
+    ensure_scope(a, MCP_BANK_SCOPE, "bank-agent")
+    set_client_scopes(a, sid, {"basic"}, {MCP_BANK_SCOPE})
+    for spec in clients:
+        name, _, redirect = spec.partition("=")
+        cid = ensure_client(a, name, {
+            "enabled": True, "publicClient": True, "protocol": "openid-connect", "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
+            "implicitFlowEnabled": False, "serviceAccountsEnabled": False, "fullScopeAllowed": False, "consentRequired": True,
+            "redirectUris": [redirect], "webOrigins": [], "attributes": {"pkce.code.challenge.method": "S256"}})
+        set_client_scopes(a, cid, {"basic"}, {MCP_CLIENT_SCOPE})
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--redirect-uri", required=True)
@@ -128,7 +170,12 @@ def main() -> int:
     p.add_argument("--dev-user", action="append", default=[], help="username:password:phone:email (development only)")
     p.add_argument("--operator-jwks-url", help="JWKS of the operator client's private_key_jwt key (production)")
     p.add_argument("--operator-secret", help="operator client secret (development only)")
+    p.add_argument("--mcp-jwks-url", help="JWKS of the MCP server's private_key_jwt key (production)")
+    p.add_argument("--mcp-secret", help="MCP server client secret (development only)")
+    p.add_argument("--mcp-client", action="append", default=[], help="an MCP client that may ask for payment status: client_id=redirect_uri")
     args = p.parse_args()
+    if args.mcp_client and not (args.mcp_jwks_url or args.mcp_secret):
+        sys.exit("--mcp-client needs --mcp-jwks-url or --mcp-secret")
     if not args.agent_jwks_url and not args.agent_secret:
         sys.exit("one of --agent-jwks-url or --agent-secret is required")
 
@@ -192,6 +239,9 @@ def main() -> int:
         for name in OPERATOR_SCOPES:
             if name not in op_optionals:
                 a.put(f"/{REALM}/clients/{oid}/optional-client-scopes/{by_name[name]}", {})
+
+    if args.mcp_jwks_url or args.mcp_secret:
+        ensure_mcp(a, args.mcp_jwks_url, args.mcp_secret, args.mcp_client)
 
     for spec in args.dev_user:
         username, password, phone_no, email = spec.split(":")

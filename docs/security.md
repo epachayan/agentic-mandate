@@ -1,6 +1,6 @@
 # Threat model
 
-Scope: the four services, their stores and the paths between them. Method: for each asset, who
+Scope: the five services, their stores and the paths between them. Method: for each asset, who
 could attack it and which control stops them. "Tested" names the test that would fail if the
 control were removed.
 
@@ -58,6 +58,7 @@ every environment.
 | T30 | The audit log monitor is used to read the log, or is silenced or reset to hide a rewrite | its identity may call the checkpoint and consistency routes only (`monitor_read_only`) and can hold no other role; keys are pinned locally; `init` never replaces a stored head, a missing one fails, and one that disagrees with `heads.log` fails; an alert fires when no check has succeeded for an hour (ADR D37) | `TestMonitorReadsOnlyTreeHeadsAndConsistency`, `TestMonitorCannotHoldAnotherRole`, `test_a_missing_stored_head_is_not_replaced`, `test_putting_back_an_older_head_cannot_hide_a_rewrite`, `test_another_workload_is_not_asked` |
 | T31 | The keeper of the evidence lies: the bank agent's database or its receipt key is compromised | the approval, the certificates and the audit log are signed with keys the bank agent does not hold, so the payee, the amount limit and what the user approved cannot be changed. **Not prevented:** the holder of the receipt key can sign another outcome if it also hides the external bank's signed answer (T32), an acceptance time within the validity of the certificates and the approval, or an invented policy record, and can leave payments out; an old genuine receipt can be put back even without the key. `docs/demo.md` lists what holds and what does not | `test_each_attack_ends_as_stated` (14 attacks, also run on a live bundle by `make demo`), `test_what_stands_outside_the_bank_agent` |
 | T32 | A forged or misdirected answer from the external bank decides a payment, or the bank agent misreports the outcome | the answer's signature is checked against pinned keys and it must name this payment; a wrong one leaves the outcome unknown; the final signed answer is exported, and mandate-verify compares it with the receipt using keys from the bank, not from Mandate (ADR D40). **Not covered:** a bank that does not sign (unless signatures are required), and a keeper who leaves the answer out: the question then stays open | `A_wrong_signature_leaves_the_outcome_unknown`, `A_missing_signature_is_no_answer_when_one_is_required`, `test_bank_response.py`, e2e step "the external bank's signed answer" |
+| T33 | The MCP server, a client's token or the server's identity is used to pay, to read another user's payments, or to make an agent pay twice | clients' tokens are good at that server only and are exchanged, never passed on; the bank confines the server's identity to two read routes whatever token it holds; the user is the token's `sub`; answers carry no account, receipt or reference text, and an unfinished payment or an outage says not to pay again (ADR D39). **Not prevented:** a client the user authorised reads that user's payments | `The_reader_identity_opens_no_other_route_even_with_a_stolen_token`, `Peer_client_scope_and_audience_are_each_required`, `test_the_clients_token_never_reaches_the_bank`, `test_a_bad_token_is_refused`, `test_an_outage_is_not_an_answer_about_the_payment`, `tests/e2e/mcp_steps.py` |
 
 ## Production start-up refusals
 
@@ -75,7 +76,11 @@ test keep the plaintext stack the e2e journey uses.
 | Settlement can run | | | | receipt signing key, the openbanking-vrp adapter and its client, signing key and issuer settings |
 
 Delegation settings have their own refusals (unset or `off` mode, http list or JWKS URLs; CXR-11,
-CXR-21) in all four services.
+CXR-21) in the four services that take part in delegation.
+
+The MCP server (`MANDATE_MCP_ENV`) refuses http for its public address, issuer, token and JWKS endpoints and allowed
+origins, and a client secret instead of a key. In every environment it refuses an http bank URL, an empty client list, the bank
+agent's audience as its own, and any bank scope but `payments:read` (ADR D39). It has no database and no NATS.
 
 ## Residual risks and assumptions
 

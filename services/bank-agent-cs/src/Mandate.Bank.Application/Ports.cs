@@ -48,6 +48,9 @@ public interface IPaymentStore
 
     Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct);
 
+    /// <summary>The subject's latest payments, newest first.</summary>
+    Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct);
+
     /// <summary>Sum of accepted, submitted, unresolved and settled amounts on the mandate since periodStart.</summary>
     Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct);
 

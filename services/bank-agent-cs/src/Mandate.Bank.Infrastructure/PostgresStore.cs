@@ -213,6 +213,20 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         return await r.ReadAsync(ct) ? ReadPayment(r) : null;
     }
 
+    public async Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct)
+    {
+        await using var cmd = db.CreateCommand($"SELECT {PaymentColumns} FROM payments WHERE subject = @s ORDER BY created_at DESC, id LIMIT @n");
+        cmd.Parameters.AddWithValue("s", subject);
+        cmd.Parameters.AddWithValue("n", limit);
+        var list = new List<Payment>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(ReadPayment(r));
+        }
+        return list;
+    }
+
     public async Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct)
     {
         await using var conn = await db.OpenConnectionAsync(ct);

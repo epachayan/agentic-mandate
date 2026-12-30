@@ -33,6 +33,17 @@ def follow_login(start_url: str, username: str, password: str, stop_prefix: str)
                 if url.startswith(stop_prefix):
                     return url
                 continue
+            consent = re.search(r'<form[^>]+action="([^"]+/consent[^"]*)"', r.text)
+            if consent:  # a client that needs the user's consent
+                hidden = re.search(r'name="code"[^>]*value="([^"]*)"', r.text)
+                r = c.post(html.unescape(consent.group(1)), data={"code": html.unescape(hidden.group(1)) if hidden else "", "accept": "Yes"}, headers=cookie())
+                keep(r)
+                if not r.is_redirect:
+                    raise RuntimeError(f"consent failed: HTTP {r.status_code}")
+                url = urljoin(url, r.headers["location"])
+                if url.startswith(stop_prefix):
+                    return url
+                continue
             m = re.search(r'<form[^>]+id="kc-form-login"[^>]+action="([^"]+)"', r.text)
             if not m:
                 raise RuntimeError(f"no login form at {url}: HTTP {r.status_code}")

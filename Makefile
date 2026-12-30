@@ -4,16 +4,17 @@ PYTHON ?= python3
 # Go builds each module on its own go.mod/go.sum (as CI and the Docker images do); go.work is for editors.
 export GOWORK := off
 
-.PHONY: lint audit test policy libs-go gateway trust bank orchestrator contracts delegation-vectors delegation-diff mandate-verify audit-monitor alerts e2e demo k8s vectors
+.PHONY: lint audit test policy libs-go gateway trust bank orchestrator mcp contracts delegation-vectors delegation-diff mandate-verify audit-monitor alerts e2e demo k8s vectors
 
-test: policy libs-go gateway trust bank orchestrator contracts delegation-diff mandate-verify audit-monitor
+test: policy libs-go gateway trust bank orchestrator mcp contracts delegation-diff mandate-verify audit-monitor
 
 # Static checks (CI job "lint"): ruff for all Python, golangci-lint for every Go module, dotnet format;
-# mypy for the orchestrator (CI job "orchestrator", which has its dependencies installed).
+# mypy for the orchestrator and the MCP server (their own CI jobs, which have the dependencies installed).
 GO_MODULES := libs/go services/trust-go services/gateway-go
 lint:
 	$(PYTHON) -m ruff check .
 	cd services/orchestrator-py && $(PYTHON) -m mypy
+	cd services/mcp-py && $(PYTHON) -m mypy
 	for m in $(GO_MODULES); do (cd $$m && golangci-lint run --config $(CURDIR)/.golangci.yml ./...) || exit 1; done
 	cd services/bank-agent-cs && dotnet format --verify-no-changes tests/Mandate.Bank.Tests/Mandate.Bank.Tests.csproj
 
@@ -21,6 +22,7 @@ lint:
 audit:
 	for m in $(GO_MODULES); do (cd $$m && govulncheck ./...) || exit 1; done
 	cd services/orchestrator-py && $(PYTHON) -m pip_audit .
+	cd services/mcp-py && $(PYTHON) -m pip_audit .
 	cd services/bank-agent-cs && dotnet list tests/Mandate.Bank.Tests package --vulnerable --include-transitive
 
 vectors:
@@ -47,6 +49,9 @@ bank:
 
 orchestrator:
 	cd services/orchestrator-py && $(PYTHON) -m pytest -q
+
+mcp:
+	cd services/mcp-py && $(PYTHON) -m pytest -q
 
 delegation-vectors:
 	$(PYTHON) contracts/tools/validate_delegation_vectors.py

@@ -3,6 +3,7 @@
 | Path | Purpose |
 |---|---|
 | `keycloak/configure.py` | idempotent Keycloak 26 realm setup: clients, scopes, audience mappers, token exchange |
+| `k8s/base/mcp.yaml` | the MCP server for other agents (ADR D39); its config is `mcp-server-config` in the production overlay |
 | `k8s/base/` | Kubernetes manifests for the three services, SPIRE identities, NetworkPolicies, OTel collector |
 | `k8s/overlays/production/` | production overlay; values marked `REPLACE_ME` must come from your secret manager |
 | `compose/` | local stack (infrastructure + services, external APIs faked) for development |

@@ -39,6 +39,18 @@ What every resource server checks, in this order, and rejects with 401/403 on fa
 | `phone_number`, `phone_number_verified` | gateway only: where approvals and WhatsApp notifications go. Body fields can never redirect them. |
 | `email`, `email_verified` | gateway only: where email notifications go |
 
+### Other agents: the MCP server (ADR D39)
+
+An MCP client signs the user in itself (code + PKCE, with consent) and never holds a token that is good at the bank agent:
+
+| Token | `audience` | `scope` | `azp` | Held by |
+|---|---|---|---|---|
+| the client's | `mandate-mcp` | `payments:status` | a client registered by hand | the MCP client |
+| after the MCP server's exchange | `bank-agent` | `payments:read` | `mandate-mcp` | the MCP server |
+
+`payments:read` opens the bank agent's payment status routes only, and only for the MCP server's SPIFFE ID and client. It
+cannot pay. The agent's client cannot get either scope. These tokens carry no email and no phone number.
+
 ## 2. Approval assertion (issued by the gateway, verified by the bank agent)
 
 Minted only after the gateway has (a) verified the WhatsApp webhook signature, (b) matched the

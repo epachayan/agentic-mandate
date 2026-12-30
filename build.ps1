@@ -29,7 +29,7 @@ try {
         Invoke-Checked python @('-m', 'venv', '.venv')
     }
     $python = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
-    Invoke-Checked $python @('-m', 'pip', 'install', '-e', './services/orchestrator-py[test]', 'build')
+    Invoke-Checked $python @('-m', 'pip', 'install', '-e', './services/orchestrator-py[test]', '-e', './services/mcp-py[test]', 'build')
     Invoke-Checked $python @('-m', 'pip', 'check')
     Invoke-Checked $python @('-m', 'build', '--outdir', './artifacts/orchestrator', './services/orchestrator-py')
     Invoke-Checked $python @('-c', 'import mandate_orchestrator.app')
@@ -65,6 +65,7 @@ try {
         # Gateway tests must run first: the bank verifies the assertions they emit.
         Invoke-Checked dotnet @('run', '-c', 'Release', '--project', 'services/bank-agent-cs/tests/Mandate.Bank.Tests')
         Invoke-Checked $python @('-m', 'pytest', '-q', 'services/orchestrator-py/tests')
+        Invoke-Checked $python @('-m', 'pytest', '-q', '-c', 'services/mcp-py/pyproject.toml', 'services/mcp-py/tests')
         Invoke-Checked $python @('contracts/tools/validate_samples.py', 'gateway-message_received', 'gateway-approval_decided', 'bank-payment_accepted', 'bank-payment_settled', 'bank-payment_unresolved', 'bank-payment_rejected')
     }
     if ($RenderKubernetes) {
