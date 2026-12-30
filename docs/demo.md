@@ -33,11 +33,16 @@ layer is designed for: everything the orchestrator itself is allowed to do, it c
    .    checkpoint signed by the trust authority over b entries
    .    delegation verifies at accepted_at: payment certificate <serial> for payee-bescom
    ok   evidence for pay_... (245000 minor to payee-bescom) verifies
+   .    settled: ... (seven questions)
+   .    cannot be determined: The money moved at the external bank
+   .    cannot be determined: The user read and understood the amount and the payee
+   ok   every answerable dispute question is settled, and the other two stay open
 ```
 
 The bank exports the bundle to the operator only (`GET /v1/payments/{id}/evidence?sub=`, with the
 trust-operator SVID and a `mandate-operator` token for `evidence:read`; ADR D27,
-`contracts/evidence.md`). It is version 2: the audit entries end shortly after the payment was
+`contracts/evidence.md`). It is version 3: it holds the policy decision that accepted the payment
+(ADR D36); the audit entries end shortly after the payment was
 accepted, and the last one is proven included in the trust authority's signed tree head (ADR D26).
 `tools/mandate-verify` checks it with only public material: the trust bundle and the three JWKS
 files. To run it by hand on the saved bundle:
@@ -52,6 +57,9 @@ python tools/mandate-verify/mandate_verify.py /tmp/e2e/demo-evidence/bundle.json
 user, narrower than its run, logged by the trust authority, not revoked when the payment was
 accepted, and bound to the gateway-signed approval and the bank receipt by the intent hash, the
 user and the approval id.
+
+**Does not prove:** that the money moved at the external bank, or that the user understood the prompt.
+mandate-verify says so itself, as two questions it cannot determine (ADR D38).
 
 ### (b) A compromised run asks for more than it was given
 

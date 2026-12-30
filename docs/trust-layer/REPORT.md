@@ -193,7 +193,7 @@ An operator exports an evidence bundle (version 2) containing:
 The segment must reach past acceptance plus 60 s, or end at the head of the log. Otherwise a
 revocation logged just before the payment could be cut off.
 
-`tools/mandate-verify` checks a bundle offline with public keys and reports each of 15 failure
+`tools/mandate-verify` checks a bundle offline with public keys and reports each of 17 failure
 types by name, for example `intent_mismatch`, `certificate_invalid`, `inclusion_invalid` and
 `audit_segment_short`. It also checks two signed tree heads for consistency.
 

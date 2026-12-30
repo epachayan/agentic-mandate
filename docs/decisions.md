@@ -756,3 +756,45 @@ both state files together also goes unseen, unless someone compares them with a 
 the pinned keys, the stored head and the alerts together. An outside witness
 that compares heads would add an independent check; RFC 3161 timestamps would prove when a head existed,
 not that everyone saw the same log. Both stay in task 7.
+
+## Verdicts per dispute question (D38)
+
+*D38 (owner 2026-12-29). mandate-verify answers stated questions with settled, contradicted or cannot be
+determined, beside its named checks.*
+
+**Problem.** The named checks say whether the evidence is sound. They do not say which question of a
+dispute it answers. A reader can take "evidence bundle verifies" for "the money moved", and can take a
+failed check for "the user did not approve".
+
+**Decision.** `tools/mandate-verify/verdicts.py` answers nine questions about a bundle, and one about two tree
+heads in the consistency command. Each answer names the exact claim, its source and its limits. The
+questions and their rules are in [contracts/evidence.md](../contracts/evidence.md).
+
+1. *Settled means that the evidence proves the stated claim.* It does not mean that the external bank's
+   ledger agrees.
+2. *Only signed statements contradict.* Missing, altered or unverifiable evidence gives cannot be
+   determined, and the check still fails.
+3. *Exit codes do not change.* 0 means that every check passed, whatever the answers are. A bundle that
+   failed before still fails, with the same failures.
+4. *Two questions are always shown and never answered:* whether the money moved at the bank, and whether
+   the user understood the prompt. No evidence in the bundle can settle them.
+5. *Not revoked* means not revoked in the authenticated log segment supplied, at `accepted_at`.
+6. *No policy replay,* and no claim about which model ran. The model and prompt are shown as the
+   orchestrator's claim.
+7. *One bundle at a time.* Two different final receipts for one payment give cannot be determined, never
+   the later one. Comparing bundles is out of scope.
+
+The answers come from facts recorded where a check succeeded, not from the printed text or the failure
+names. A question is settled only when every fact it needs is present, signed and bound to this payment.
+
+**Two rules that are stricter than the checks.**
+- The caller's SPIFFE ID in the bundle is the bank's unsigned record. A mismatch with the certificate fails
+  the check, but it does not contradict the delegation: nobody signed the other value.
+- The log answers need a segment that reaches past acceptance: a last entry later than `accepted_at`, or a
+  tree head signed at or after it. The checks accept a segment that ends at an older head. Such a bundle
+  still verifies, and the revocation and issuance questions stay undetermined.
+
+**Rejected.** Mapping failure names to verdicts: `certificate_invalid` covers both an unreadable chain and a
+genuine certificate that forbids the payment. Failing the exit code on a contradicted answer: a genuine
+receipt for a rejected payment is valid evidence. Hiding the two unanswerable questions: they prevent the
+most likely misreading.

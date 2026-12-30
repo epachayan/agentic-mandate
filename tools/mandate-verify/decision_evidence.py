@@ -82,14 +82,17 @@ def check(bundle: dict, receipt: dict, report: Any) -> None:
     if not isinstance(record, dict) or not all(key in receipt for key in claims):
         report.fail("decision_evidence_missing", "version 3 needs its record and both signed receipt claims")
         return
+    report.facts.decision = "unbound"
     absent = _absent(record)
     if absent is not None:
         report.fail("decision_evidence_missing", "the record has no " + absent)
         return
     try:
-        _need(record, set(record) == RECORD and record["version"] == 1, "record fields or version")
-        _need(receipt, receipt["decision_evidence_version"] == 1 and _hash(receipt["decision_evidence_hash"]), "receipt claims")
+        _need(record, set(record) == RECORD and type(record["version"]) is int and record["version"] == 1, "record fields or version")
+        _need(receipt, type(receipt["decision_evidence_version"]) is int and receipt["decision_evidence_version"] == 1 and _hash(receipt["decision_evidence_hash"]), "receipt claims")
         _need(record, digest(record) == receipt["decision_evidence_hash"], "receipt digest")
+        # From here on the bank signed what the record says, so a problem below is the record's own.
+        report.facts.decision, report.facts.decision_record = "inconsistent", record
         _need(record, record["payment_id"] == bundle["payment_id"] and record["subject"] == bundle["intent"]["subject"]
               and record["intent_hash"] == receipt.get("intent_hash") and record["accepted_at"] == bundle["accepted_at"],
               "acceptance identity")
@@ -180,6 +183,7 @@ def check(bundle: dict, receipt: dict, report: Any) -> None:
                   _hash(claim["prompt_hash"]) and all(claim[key] is None or (isinstance(claim[key], str) and
                   0 < len(claim[key]) <= 200) for key in ("reported_model", "provider_request_id")), "supplied claim")
         canonical(record)  # reject unsafe integers and invalid Unicode recursively
+        report.facts.decision = "valid"
         report.ok("decision evidence bound to the receipt and pinned policy identity")
     except (ValueError, KeyError, TypeError, OverflowError) as error:
         report.fail("decision_evidence_mismatch", str(error))
