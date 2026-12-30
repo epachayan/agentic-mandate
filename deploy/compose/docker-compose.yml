@@ -15,8 +15,9 @@ services:
     command: ["-js", "-sd", "/data", "-m", "8222"]
   opa:
     image: openpolicyagent/opa:1.10.1-static
-    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policy/payments.rego", "/policy/data/mandate_config.json"]
-    volumes: ["../../policy:/policy:ro"]
+    working_dir: /policy
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--bundle", "mandate"]
+    volumes: ["../../policy/release:/policy:ro"]
   keycloak:
     image: quay.io/keycloak/keycloak:26.4.2
     command: ["start-dev", "--http-port=8080"]
@@ -62,9 +63,9 @@ services:
   bank-agent:
     build: ../../services/bank-agent-cs
     depends_on: [postgres, nats, opa, keycloak, world]
-    env_file: ./.state/bank.env
-    environment: { DELEGATION_TRUST_BUNDLE_FILE: /delegation/bundle.pem, DELEGATION_REVOCATION_URL: "https://trust-authority:8443/v1/revocations" }
-    volumes: ["./.state/pki/bank-agent:/run/spiffe:ro", "./.state/keys:/keys:ro", "./.state/pki/delegation:/delegation:ro"]
+    env_file: [./.state/bank.env, ../../policy/release/bank.env]
+    environment: { DELEGATION_TRUST_BUNDLE_FILE: /delegation/bundle.pem, DELEGATION_REVOCATION_URL: "https://trust-authority:8443/v1/revocations", Bank__PolicyInventoryFile: /policy/inventory.json }
+    volumes: ["./.state/pki/bank-agent:/run/spiffe:ro", "./.state/keys:/keys:ro", "./.state/pki/delegation:/delegation:ro", "../../policy/release:/policy:ro"]
   orchestrator:
     build: ../../services/orchestrator-py
     depends_on: [postgres, nats, keycloak, gateway, bank-agent, trust-authority]

@@ -20,10 +20,10 @@ the same merge.
 | Task | Status | Branch | What is left | Who acts next |
 |---|---|---|---|---|
 | 1 Unknown bank outcome (D35) | merged, reviewed | `feat/task-1-unresolved-outcome` | nothing | nobody |
-| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | in progress | `feat/task-2-decision-evidence` | the code; then review | Codex, then Claude Code reviews |
-| 2 Decision evidence (D36), orchestrator | reviewed, merged into the bank half's branch | `feat/task-2-extraction-claim` | reaches the shared branch with the bank half | Codex, with the row above |
+| 2 Decision evidence (D36), bank agent, policy bundle, contracts, verifier | merged; full run passed; independent review pending | `feat/task-2-decision-evidence` | Codex wrote most of it, Claude Code finished it; the review of the result | Codex reviews |
+| 2 Decision evidence (D36), orchestrator | merged, reviewed | `feat/task-2-extraction-claim` | nothing | nobody |
 | 3 OWASP mapping | merged | `docs/task-3-owasp-agentic`, `docs/recheck-after-d35` | recheck after task 2 | Codex |
-| 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | starts when task 2 is merged | Codex, then Claude Code reviews |
+| 4 Verdicts per question (D38) | design accepted, not started | `feat/task-4-verdicts` | ADR D38, then the code | Claude Code, then Codex reviews |
 | 5 AP2 mapping | merged | `docs/task-5-ap2-mapping` | nothing | nobody |
 | 6 MCP server | needs the owner's go-ahead | | | owner |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |

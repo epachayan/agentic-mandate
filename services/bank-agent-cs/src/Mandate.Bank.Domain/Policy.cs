@@ -29,5 +29,8 @@ public sealed record PolicyApproval(bool Present, bool Valid);
 
 public sealed record PolicyDecision(bool Allow, bool RequireApproval, IReadOnlyList<string> Reasons)
 {
+    /// <summary>The exact input and same-response OPA provenance, when this decision came from a pinned release.</summary>
+    public PolicyTrace? Trace { get; init; }
+
     public static PolicyDecision FailClosed(string reason) => new(false, false, [reason]);
 }

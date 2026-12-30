@@ -10,8 +10,12 @@ threshold only with an approval bound to the exact intent hash. It has no path t
 through events.
 
 When a payment is accepted, its creditor and VRP initiation are stored as an immutable settlement
-snapshot. The first send still requires an active payee and authorised, unexpired mandate. If the
-bank outcome is unknown, every retry uses the snapshot and original idempotency key rather than
+snapshot. The bank also stores the exact canonical OPA input, same-response `mandate`
+bundle provenance, decision and locked commit checks in an immutable D36 record. Every interim
+or final receipt binds its digest. `extraction_claim` on submit is an orchestrator assertion used
+only as evidence; it cannot change the registry, policy input or idempotency fingerprint. The
+first send still requires an active payee and authorised, unexpired mandate. If the bank outcome
+is unknown, every retry uses the snapshot and original idempotency key rather than
 mutable registry data, for at most 23 hours after the first send. A payment that may have reached
 the bank is never marked failed without the bank's word: it becomes `unresolved` until a poll or an
 operator (`POST /v1/payments/{id}/reconciliation`) supplies the answer (ADR D35). Legacy rows without a snapshot retain registry lookup and need manual
@@ -29,7 +33,7 @@ Integration tests run when these are set (otherwise they skip):
 | Variable | Example |
 |---|---|
 | `MANDATE_TEST_PG` | `Host=localhost;Port=5432;Username=postgres;Database=bank_test` |
-| `MANDATE_TEST_OPA_URL` | `http://localhost:8181/` (OPA loaded with `policy/`) |
+| `MANDATE_TEST_OPA_URL` | `http://localhost:8181/` (OPA started in `policy/release` with `--bundle mandate`) |
 
 The interop tests verify approval assertions produced by the gateway test suite, so run the
 gateway tests first. For restricted networks see `docs/build-offline.md` (`-p:MandateOffline=true`).
@@ -52,6 +56,13 @@ dotnet run --project src/Mandate.Bank.Api -- import-registry FILE  # upsert paye
 Configuration uses the `Bank__` prefix and `ConnectionStrings__Bank`; secrets are file paths
 (`Bank__ReceiptSigningKeyFile`, `Bank__VrpSigningKeyFile`, …). See `BankApp.cs` (`BankOptions`)
 and `tests/e2e/run.sh` for a working local example.
+Build the policy release after a reviewed Rego or data change with
+`python tools/build_policy_bundle.py` from the repository root. `--check` verifies the committed
+archive, inventory and bank pins; CI runs it. Set `Bank__ExpectedPolicyHash` and
+`Bank__ExpectedOpaVersion` from `policy/release/bank.env`, and mount
+`Bank__PolicyInventoryFile=/policy/inventory.json`. Drain old bank writers, apply migration 0005,
+deploy the matching immutable bundle and pins together, then start new writers. Old payments keep
+their version 2 export; new payments need the version 3 record.
 
 ## Layout
 

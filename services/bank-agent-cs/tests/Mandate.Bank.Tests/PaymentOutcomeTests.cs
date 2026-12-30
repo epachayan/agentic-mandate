@@ -287,6 +287,8 @@ public sealed class PaymentOutcomeTests : IDisposable
         Assert.Equal(ReconciliationStatus.Recorded, done.Status, "recorded");
         var end = await Current(p);
         var receipt = Receipt(end);
+        Assert.Equal(p.DecisionEvidenceHash, Receipt(p).GetPayloadValue<string>("decision_evidence_hash"), "interim digest");
+        Assert.Equal(p.DecisionEvidenceHash, receipt.GetPayloadValue<string>("decision_evidence_hash"), "final digest remains the same");
         Assert.True(end.Status == PaymentStatus.Settled && end.ResolvedBy == "svc-operator", "settled by the operator");
         Assert.True(receipt.GetPayloadValue<string>("resolved_by") == "operator" && receipt.GetPayloadValue<string>("bank_reference") == "CASE 42/7",
             "the receipt says whose statement it is");
@@ -295,6 +297,30 @@ public sealed class PaymentOutcomeTests : IDisposable
         Assert.Equal(ReconciliationStatus.KeyConflict, (await Reconcile(p, ReconciliationOutcome.Rejected)).Status, "same key, other answer");
         Assert.Equal(ReconciliationStatus.NotUnresolved, (await Reconcile(p, ReconciliationOutcome.Rejected, "recon-0002")).Status, "final stays final");
         Assert.Equal(1, _bank.PaymentsMade, "reconciliation sends nothing");
+    }
+
+    [Test]
+    public async Task Receipt_preserves_decision_digest_through_resolution()
+    {
+        var accepted = await Accepted();
+        Assert.True(accepted.DecisionEvidenceHash is not null, "recorded at acceptance");
+        _bank.Reply = _ => Lost();
+        var interim = await RunUntilQuiet(accepted);
+        Assert.Equal(PaymentStatus.Unresolved, interim.Status, "setup");
+        await Reconcile(interim, ReconciliationOutcome.Rejected);
+        var final = await Current(accepted);
+        Assert.True(final.Status == PaymentStatus.Rejected && final.Receipt != interim.Receipt, "the final receipt replaces the interim one");
+        foreach (var p in new[] { interim, final })
+        {
+            Assert.Equal(1, Receipt(p).GetPayloadValue<int>("decision_evidence_version"), $"{p.Status} receipt, version");
+            Assert.Equal(accepted.DecisionEvidenceHash, Receipt(p).GetPayloadValue<string>("decision_evidence_hash"), $"{p.Status} receipt, digest");
+            Assert.Equal(accepted.DecisionEvidenceJson, p.DecisionEvidenceJson, $"{p.Status} payment, record");
+        }
+
+        // A payment accepted before D36 has no record, and its receipt must not claim one.
+        var legacy = final with { DecisionEvidenceJson = null, DecisionEvidenceHash = null, DecisionEvidenceVersion = null };
+        var receipt = new JsonWebToken(_signer.Sign(ReceiptClaims.For(legacy, _clock.Now)));
+        Assert.True(!receipt.Claims.Any(c => c.Type.StartsWith("decision_evidence", StringComparison.Ordinal)), "legacy receipt");
     }
 
     [Test]

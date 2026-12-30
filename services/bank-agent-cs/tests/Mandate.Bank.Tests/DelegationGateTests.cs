@@ -180,7 +180,7 @@ public sealed class DelegationGateTests
     public async Task Real_policy_agrees_with_mirror_on_delegation()
     {
         using var http = new HttpClient { BaseAddress = new Uri(Environment.GetEnvironmentVariable("MANDATE_TEST_OPA_URL")!) };
-        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance);
+        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance, TestPolicyRelease.Current());
         var mirror = new RegoMirrorPolicy();
         var good = new PolicyDelegation("enforce", true, true, false, null, "payment", ["payments:initiate"], "p", "INR", 145000);
         var cases = new (string Name, PolicyDelegation? D)[]

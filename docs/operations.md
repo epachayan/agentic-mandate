@@ -21,6 +21,7 @@
 | Payment unresolved | `mandate.payments.transitions{to=unresolved}` > 0 | ask the bank by end-to-end id; see reconciliation. The user has been told the outcome is not known and their period limit stays reserved |
 | Settlement internal error | a payment becomes unresolved or failed with reason `internal_error` | inspect the exception; reconcile an unresolved one as below. `failed` means it never left |
 | Policy unavailable | decision reason `policy_unavailable` | OPA sidecar health; payments fail closed meanwhile |
+| Policy provenance invalid | `policy_provenance_invalid` on submit | stop acceptance; compare the pinned `policy/release` inventory, bundle revision and OPA 1.10.1 version; deploy matching artifacts together, never disable the check |
 | Delegation rejections | `mandate.delegation.verifications{mode=enforce,reason!=accept}` > 0 for 5 min | read the reason: `revocation_stale` (trust authority or network), `peer_mismatch`/`sub_mismatch` (possible replay), `bad_signature` (bundle drift) |
 | Revocation list stale | bank log `revocation list refresh failed` for > 30 s | trust authority health and the bank's mTLS path to it; payments fail closed meanwhile |
 | Delegation refusals | trust authority audit `outcome=deny` with `scope_widening` or `ceiling_exceeds_parent` | the orchestrator asked for more than its parent allows: possible compromise; consider revoking the workload |
@@ -60,6 +61,18 @@ same reason do not roll back to an older version.
 An uncertain retry uses the creditor and initiation snapshot captured at acceptance. Do not edit
 that snapshot during reconciliation. Legacy rows without a snapshot still use the registry; if
 their payee is missing, restore the original registry record or reconcile them manually.
+
+### Policy release and migration 0005
+
+Drain old bank writers before applying migration 0005. Existing rows remain nullable, but the
+new insert trigger refuses a writer that has no decision record. Run
+`python tools/build_policy_bundle.py --check` on the reviewed release. Archive the `mandate`
+archive, `inventory.json`, `bank.env`, the exact Rego/data sources and the orchestrator prompt
+descriptor by the policy hash. Deploy one immutable bundle and the matching bank pins together;
+do not load loose Rego or data beside it. OPA must report only bundle `mandate`, its expected
+revision and tested version 1.10.1 in each decision response. If a mismatch occurs, acceptance
+fails closed as `policy_provenance_invalid` and no reservation or bank send occurs. Retain the
+archived input and policy artifacts for the payment evidence lifetime.
 
 ### Key rotation
 * **Approval key (gateway):** add the new key, publish both in JWKS (`keys.JWKS(active, retired...)`),
@@ -131,6 +144,9 @@ the new key and drop the old one after an hour.
 volume; copy them out first. To repeat the check by hand:
 `python tools/mandate-verify/mandate_verify.py consistency old.jws new.jws proof.json --trust-jwks trust-jwks.json`.
 Never delete the stored head to clear the alert: `state_missing` means that someone already did.
+The one exception is a very first `init` that crashed between its two files: `heads.log` exists, `head.jws`
+does not, a check says `state_missing` and `init` says `already_initialised`. Confirm that no check has ever
+succeeded in this environment, copy `heads.log` out, remove it, and run `init` again.
 `state_invalid` means that `head.jws` and `heads.log` disagree or were altered: compare both with the
 head you kept outside the cluster. A disk that lost part of a write can also cause it.
 `AuditLogCheckFailed` stays on while the failed job exists; delete the job once the cause is resolved.

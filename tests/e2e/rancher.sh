@@ -65,8 +65,8 @@ ctr run -d --name mandate-e2e-postgres --label io.mandate.e2e=true --network hos
 ctr run -d --name mandate-e2e-nats --label io.mandate.e2e=true --network host \
   nats:2.12-alpine -js -p 54222 -m 58222
 ctr run -d --name mandate-e2e-opa --label io.mandate.e2e=true --network host \
-  --entrypoint opa mandate-e2e-runner:local run --server --addr=127.0.0.1:58181 \
-  policy/payments.rego policy/data/mandate_config.json
+  -w /work/policy/release --entrypoint opa mandate-e2e-runner:local run --server --addr=127.0.0.1:58181 \
+  --bundle mandate
 ctr run -d --name mandate-e2e-keycloak --label io.mandate.e2e=true --network host \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
   quay.io/keycloak/keycloak:26.4.2 start-dev --http-port=58080

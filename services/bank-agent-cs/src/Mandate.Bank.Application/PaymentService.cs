@@ -78,7 +78,7 @@ public sealed partial class PaymentService(
 
     public async Task<SubmitResult> SubmitAsync(
         CallerIdentity caller, string idempotencyKey, string clientReference, PaymentIntent intent, string? approvalAssertion, CancellationToken ct,
-        PolicyDelegation? delegation = null, AcceptedDelegation? verified = null)
+        PolicyDelegation? delegation = null, AcceptedDelegation? verified = null, string? extractionClaimJson = null)
     {
         using var activity = BankTelemetry.Source.StartActivity("payments.submit");
         if (CheckRequest(caller, idempotencyKey, clientReference, intent) is { } invalid)
@@ -101,9 +101,13 @@ public sealed partial class PaymentService(
         }
         if (!decision.Allow)
         {
+            if (decision.Reasons.Contains("policy_provenance_invalid"))
+                return new SubmitResult(SubmitStatus.ProvenanceInvalid, Decision: decision);
             BankTelemetry.Submissions.Add(1, new KeyValuePair<string, object?>("outcome", decision.RequireApproval ? "approval_required" : "denied"));
             return new SubmitResult(decision.RequireApproval ? SubmitStatus.ApprovalRequired : SubmitStatus.Denied, Decision: decision);
         }
+        if (decision.Trace is null)
+            return new SubmitResult(SubmitStatus.ProvenanceInvalid, Decision: PolicyDecision.FailClosed("policy_provenance_invalid"));
 
         var now = clock.GetUtcNow();
         var payment = Payment.NewAccepted(caller.Subject, clientReference, intent, evaluation.ApprovalJti,
@@ -114,6 +118,8 @@ public sealed partial class PaymentService(
             DelegationHeader = verified?.Header,
             DelegationPeer = verified?.Peer,
             ApprovalAssertion = evaluation.ApprovalJti is null ? null : approvalAssertion,
+            AcceptanceDecision = decision,
+            ExtractionClaimJson = extractionClaimJson ?? ExtractionClaim.NotSupplied,
         };
         var outcome = await store.CreateAcceptedAsync(new NewPayment(
             payment, idempotencyKey, requestHash, PaymentEvents.StatusChanged(payment, null, now),

@@ -104,14 +104,15 @@ def run(step, sub: str) -> None:
     rep = evidence.verify(files)
     assert not rep.failures, rep.failures
     bundle = json.loads(files["bundle"].read_text(encoding="utf-8"))
-    assert bundle["version"] == 2 and bundle["audit"]["inclusion"]["leaf_index"] == bundle["audit"]["entries"][-1]["seq"] - 1, bundle["audit"]
+    assert bundle["version"] == 3 and bundle["audit"]["inclusion"]["leaf_index"] == bundle["audit"]["entries"][-1]["seq"] - 1, bundle["audit"]
+    assert bundle["decision_evidence"]["input_hash"] and bundle["decision_evidence"]["extraction_claim"]["source"] == "orchestrator_claim"
     forged = copy.deepcopy(bundle)
     forged["intent"]["amount"] = "24500.00"
     assert "intent_mismatch" in evidence.verify(files, forged).kinds()
     cut = copy.deepcopy(bundle)
     cut["audit"]["inclusion"]["path"] = cut["audit"]["inclusion"]["path"][:-1] or ["AAAA"]
     assert "inclusion_invalid" in evidence.verify(files, cut).kinds()
-    step(f"evidence bundle v2 for {pay_id} verifies offline ({len(rep.passed)} checks, {len(bundle['audit']['entries'])} audit entries "
+    step(f"evidence bundle v3 for {pay_id} verifies offline ({len(rep.passed)} checks, {len(bundle['audit']['entries'])} audit entries "
          "proven in the signed tree head); a forged amount fails (intent_mismatch), a cut path fails (inclusion_invalid)")
 
     # a run agent cannot mint a payment sub-agent above its own ceiling
