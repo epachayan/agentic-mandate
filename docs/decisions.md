@@ -774,7 +774,7 @@ determined, beside its named checks.*
 dispute it answers. A reader can take "evidence bundle verifies" for "the money moved", and can take a
 failed check for "the user did not approve".
 
-**Decision.** `tools/mandate-verify/verdicts.py` answers nine questions about a bundle, and one about two tree
+**Decision.** `tools/mandate-verify/verdicts.py` answers nine questions about a bundle (ten since D40), and one about two tree
 heads in the consistency command. Each answer names the exact claim, its source and its limits. The
 questions and their rules are in [contracts/evidence.md](../contracts/evidence.md).
 
@@ -813,3 +813,42 @@ not a traceback without an answer.
 genuine certificate that forbids the payment. Failing the exit code on a contradicted answer: a genuine
 receipt for a rejected payment is valid evidence. Hiding the two unanswerable questions: they prevent the
 most likely misreading.
+
+## The external bank's signed answer (D40)
+
+*D40 (owner 2026-12-30). When the external bank signs its answer about a payment, the bank agent verifies it, keeps
+it and exports it, and mandate-verify checks it against keys that do not come from Mandate.*
+
+**Problem.** The outcome in a receipt was the bank agent's word alone. The hostile-custodian demo showed that
+whoever holds the receipt key can sign `failed` for a payment that was made.
+
+**Source.** UK Open Banking Read/Write API v3.1.11, domestic VRPs: the POST is "Signed Request Signed Response", the
+status query "Signed Response". A client *should* verify the signature; the specification does not say what to do when
+it fails. Public pages, read on 2026-12-30. Not tried against a real bank.
+
+**Decision.**
+
+1. *Pinned keys.* `Bank:VrpResponseJwksFile` and `Bank:VrpResponseIssuer` hold the bank's response keys and issuer, put
+   there by an operator. Nothing is fetched from an address in a response. Unusable keys stop start-up.
+2. *A wrong signature is no answer.* So is a genuine answer about another payment. After a send the outcome is then unknown
+   (ADR D35), never settled, rejected or "not processed".
+3. *No signature:* the answer is used as before, but is no evidence. `Bank:VrpRequireSignedResponses=true` makes it no
+   answer. A 4xx refusal without a signature is still accepted then, because it describes no payment.
+4. *The final answer is stored with its signature, byte for byte,* and exported in evidence version 4. C2SP checkpoints,
+   for which version 4 was reserved, take the next number.
+5. *A new question, `bank_confirmed_paid`.* `bank_ledger_paid` stays unanswerable: a signed statement is not the ledger. A
+   receipt that differs from the bank's signed status fails the check.
+
+**Cost.** A version 4 bundle holds account numbers. It can be exported by an operator only (ADR D27).
+
+**Limits.** The keeper can leave the answer out; the question then stays open. The bundle does not hold the
+registry's account for a payee id: the check compares the masked account that the user approved, so without an approval
+it only shows which account the bank says it paid. Whoever pins the wrong keys believes the wrong bank. If a bank
+changes its keys before the file is updated, payments become unresolved, not failed.
+
+**Rejected.** Binding the answer into the receipt: it would expose a dropped answer only when the attacker lacks the
+receipt key, and it changes the receipt contract. Reading keys from the bank's site at run time: an address in a response,
+or a changed page, would then decide what is believed.
+
+**Not done.** RFC 3161 timestamps on tree heads, the other half of the design
+([drafts/external-evidence.md](drafts/external-evidence.md)): the owner has to choose a timestamp authority.

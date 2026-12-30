@@ -49,6 +49,14 @@ public static class ProductionSettings
         {
             errors.Add($"Bank:SvidMode must be files or insecure-dev, not '{opts.SvidMode}'");
         }
+        if (string.IsNullOrWhiteSpace(opts.VrpResponseJwksFile) != string.IsNullOrWhiteSpace(opts.VrpResponseIssuer))
+        {
+            errors.Add("Bank:VrpResponseJwksFile and Bank:VrpResponseIssuer must be set together");
+        }
+        if (opts.VrpRequireSignedResponses && string.IsNullOrWhiteSpace(opts.VrpResponseJwksFile))
+        {
+            errors.Add("Bank:VrpRequireSignedResponses needs Bank:VrpResponseJwksFile");
+        }
         if (!IsStrict(environmentName))
         {
             return errors;

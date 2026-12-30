@@ -58,7 +58,8 @@ The [residual risks](security.md#residual-risks-and-assumptions) are part of the
   delegations. Python checks the SPIFFE peer after the TLS handshake, so a request may already
   reach an unexpected valid peer in the trust domain.
 - Display signatures bind prompt data, not client rendering, visual identity or comprehension.
-  Receipts attest the bank agent's statement, not independent bank-ledger evidence. The decision
+  Receipts attest the bank agent's statement, not independent bank-ledger evidence; a signed answer from
+  the external bank, when there is one, is that bank's statement (D40). The decision
   record (D36) is the bank's and OPA's report of the policy used; the model and prompt in it are the
   orchestrator's claim. The verifier checks its integrity and does not evaluate the policy again.
 - Availability, dependency integrity, broker authorization and operator procedures depend on

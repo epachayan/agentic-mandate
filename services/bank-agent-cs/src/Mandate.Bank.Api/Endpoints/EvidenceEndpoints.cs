@@ -43,13 +43,13 @@ internal static class EvidenceEndpoints
         }).RequireAuthorization(); // any valid token; EvidenceAccess decides, with a typed refusal
     }
 
-    /// <summary>Legacy version 2 or decision evidence version 3 (contracts/evidence.md).</summary>
-    private static Dictionary<string, object?> Bundle(EvidenceExport export)
+    /// <summary>Version 2 (legacy), 3 (decision evidence) or 4 (and the external bank's signed answer); contracts/evidence.md.</summary>
+    internal static Dictionary<string, object?> Bundle(EvidenceExport export)
     {
         var p = export.Payment!;
         var bundle = new Dictionary<string, object?>
         {
-            ["version"] = p.DecisionEvidenceJson is null ? 2 : 3,
+            ["version"] = p.DecisionEvidenceJson is null ? 2 : p.BankResponse is null ? 3 : 4,
             ["payment_id"] = p.Id,
             ["intent"] = JsonSerializer.Deserialize<JsonElement>(PaymentIntentJson.Serialize(p.Intent)),
             ["accepted_at"] = export.AcceptedAt,
@@ -61,6 +61,8 @@ internal static class EvidenceEndpoints
         };
         if (p.DecisionEvidenceJson is not null)
             bundle["decision_evidence"] = JsonSerializer.Deserialize<JsonElement>(p.DecisionEvidenceJson);
+        if (p.DecisionEvidenceJson is not null && p.BankResponse is { } answer)
+            bundle["bank_response"] = new Dictionary<string, object?> { ["body"] = answer.Body, ["signature"] = answer.Signature };
         return bundle;
     }
 }

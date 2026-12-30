@@ -156,6 +156,9 @@ public sealed record BankResult(BankOutcome Outcome, string? BankPaymentId, stri
     /// <summary>The bank refused the request (a 4xx) instead of reporting a rejected payment. After an
     /// earlier attempt that may have been processed, this says nothing about that attempt.</summary>
     public bool RequestRefused { get; init; }
+
+    /// <summary>The bank's own signed statement of a final outcome, when it signed one (ADR D40).</summary>
+    public SignedBankResponse? Response { get; init; }
 }
 
 /// <summary>This request was not processed: it never left, or the bank said "try again".</summary>

@@ -21,15 +21,17 @@ import pathlib
 import re
 import secrets
 import sys
+import time
 
 import jwt
 import uvicorn
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 TPP_PUBLIC = serialization.load_pem_public_key(pathlib.Path(sys.argv[1]).read_bytes())  # bank-agent's OB signing key
+ASPSP_KEY = serialization.load_pem_private_key(pathlib.Path(sys.argv[2]).read_bytes(), password=None)  # the bank's response signing key
 app = FastAPI()
 seen: dict[str, list] = {"whatsapp": [], "smtp": [], "aspsp": [], "google": [], "anthropic": []}
 google_codes: dict[str, str] = {}
@@ -126,6 +128,20 @@ async def ob_token(request: Request):
     return {"access_token": "ob-at", "token_type": "Bearer", "expires_in": 600}
 
 
+def ob_signed(v: dict, status: int) -> Response:
+    """A payment as an ASPSP returns it, signed over the exact body (x-jws-signature, detached PS256)."""
+    ob = "http://openbanking.org.uk/"
+    sent = v["body"]["Data"]
+    body = json.dumps({"Data": {"DomesticVRPId": v["DomesticVRPId"], "ConsentId": sent["ConsentId"], "Status": v["Status"],
+                                "StatusUpdateDateTime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                "Initiation": sent["Initiation"], "Instruction": sent["Instruction"]}}).encode()
+    head = {"alg": "PS256", "kid": "aspsp-1", ob + "iat": int(time.time()), ob + "iss": "0015800001041RHAAY", ob + "tan": "openbanking.org.uk",
+            "crit": [ob + "iat", ob + "iss", ob + "tan"]}
+    h, p = (base64.urlsafe_b64encode(x).rstrip(b"=").decode() for x in (json.dumps(head).encode(), body))
+    sig = ASPSP_KEY.sign(f"{h}.{p}".encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32), hashes.SHA256())
+    return Response(body, status, {"x-jws-signature": f"{h}..{base64.urlsafe_b64encode(sig).rstrip(b'=').decode()}"}, "application/json")
+
+
 @app.post("/aspsp/open-banking/v3.1/pisp/domestic-vrps")
 async def ob_pay(request: Request):
     raw = await request.body()
@@ -147,7 +163,7 @@ async def ob_pay(request: Request):
         seen["aspsp"].append({"key": key, "amount": body["Data"]["Instruction"]["InstructedAmount"],
                               "creditor": body["Data"]["Instruction"]["CreditorAccount"]})
     v = vrp[key]
-    return JSONResponse({"Data": {"DomesticVRPId": v["DomesticVRPId"], "Status": v["Status"]}}, 201)
+    return ob_signed(v, 201)
 
 
 @app.get("/aspsp/open-banking/v3.1/pisp/domestic-vrps/{vid}")
@@ -155,7 +171,7 @@ async def ob_status(vid: str):
     v = next(x for x in vrp.values() if x["DomesticVRPId"] == vid)
     v["polls"] += 1
     v["Status"] = "AcceptedSettlementCompleted"
-    return {"Data": {"DomesticVRPId": vid, "Status": v["Status"]}}
+    return ob_signed(v, 200)
 
 
 @app.get("/_inspect")

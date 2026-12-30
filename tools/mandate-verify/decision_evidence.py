@@ -1,4 +1,4 @@
-"""Offline integrity checks for the D36 acceptance record (evidence bundle version 3)."""
+"""Offline integrity checks for the D36 acceptance record (evidence bundle versions 3 and 4)."""
 
 from __future__ import annotations
 
@@ -74,13 +74,13 @@ def check(bundle: dict, receipt: dict, report: Any) -> None:
     """Append distinct missing or mismatched decision-evidence failures."""
     version = bundle["version"]
     claims = ("decision_evidence_version", "decision_evidence_hash")
-    if version != 3:
+    if version < 3:
         if "decision_evidence" in bundle or any(key in receipt for key in claims):
-            report.fail("decision_evidence_mismatch", "new receipt claims require a version 3 bundle")
+            report.fail("decision_evidence_mismatch", "new receipt claims require a version 3 or 4 bundle")
         return
     record = bundle.get("decision_evidence")
     if not isinstance(record, dict) or not all(key in receipt for key in claims):
-        report.fail("decision_evidence_missing", "version 3 needs its record and both signed receipt claims")
+        report.fail("decision_evidence_missing", "versions 3 and 4 need the record and both signed receipt claims")
         return
     report.facts.decision = "unbound"
     absent = _absent(record)

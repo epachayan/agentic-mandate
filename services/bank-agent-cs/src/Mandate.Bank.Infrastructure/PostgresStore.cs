@@ -167,7 +167,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         "id, subject, client_reference, intent, intent_hash, end_to_end_id, approval_jti, status, bank_payment_id, reason, attempts, next_attempt_at, created_at, updated_at, receipt, version, " +
         "delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion, " +
         "creditor_scheme, creditor_identification, creditor_name, initiation, first_sent_at, resolved_by, bank_reference, resolution_key, " +
-        "decision_evidence_version, decision_evidence_hash, decision_evidence_json";
+        "decision_evidence_version, decision_evidence_hash, decision_evidence_json, bank_response_body, bank_response_signature";
 
     private static Payment ReadPayment(NpgsqlDataReader r) => new()
     {
@@ -201,6 +201,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         DecisionEvidenceVersion = r.IsDBNull(29) ? null : r.GetInt32(29),
         DecisionEvidenceHash = r.IsDBNull(30) ? null : r.GetString(30),
         DecisionEvidenceJson = r.IsDBNull(31) ? null : r.GetString(31),
+        BankResponse = r.IsDBNull(32) ? null : new SignedBankResponse(r.GetString(32), r.GetString(33)),
     };
 
     public async Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)
@@ -267,12 +268,13 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         var rows = await Exec(conn, tx, """
             UPDATE payments SET status = @st, bank_payment_id = @bid, reason = @reason, attempts = @att, next_attempt_at = @next,
                 updated_at = @upd, receipt = @receipt, first_sent_at = @sent, resolved_by = @by, bank_reference = @ref,
-                resolution_key = @rkey, version = version + 1
+                resolution_key = @rkey, bank_response_body = @brb, bank_response_signature = @brs, version = version + 1
             WHERE id = @id AND version = @ver
             """, ct, ("st", p.Status.Wire()), ("bid", (object?)p.BankPaymentId ?? DBNull.Value), ("reason", (object?)p.Reason ?? DBNull.Value),
             ("att", p.Attempts), ("next", p.NextAttemptAt), ("upd", p.UpdatedAt), ("receipt", (object?)p.Receipt ?? DBNull.Value),
             ("sent", (object?)p.FirstSentAt ?? DBNull.Value), ("by", (object?)p.ResolvedBy ?? DBNull.Value),
             ("ref", (object?)p.BankReference ?? DBNull.Value), ("rkey", (object?)p.ResolutionKey ?? DBNull.Value),
+            ("brb", (object?)p.BankResponse?.Body ?? DBNull.Value), ("brs", (object?)p.BankResponse?.Signature ?? DBNull.Value),
             ("id", p.Id), ("ver", expectedVersion));
         if (rows == 0)
         {

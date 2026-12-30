@@ -24,8 +24,9 @@ from verdicts import CONTRADICTED, SETTLED, UNDETERMINED
 import mandate_verify as mv
 
 QUESTIONS = ["records_bound", "gateway_approval", "delegated_authority", "unrevoked_at_acceptance", "issuance_in_history",
-             "decision_record", "recorded_paid", "bank_ledger_paid", "user_understood"]
-NEVER = {"bank_ledger_paid", "user_understood"}
+             "decision_record", "recorded_paid", "bank_confirmed_paid", "bank_ledger_paid", "user_understood"]
+# In the bundles of this file, which are versions 1 to 3; test_bank_response.py settles bank_confirmed_paid.
+NEVER = {"bank_confirmed_paid", "bank_ledger_paid", "user_understood"}
 RECEIPT, APPROVAL = "mandate-receipt+jwt", "mandate-approval+jwt"
 
 

@@ -90,6 +90,9 @@ public sealed record Payment
     public string? BankReference { get; init; }
     public string? ResolutionKey { get; init; }
 
+    /// <summary>The external bank's signed final answer, when it signed one (ADR D40).</summary>
+    public SignedBankResponse? BankResponse { get; init; }
+
     // Dispute evidence (contracts/evidence.md), recorded when the payment is accepted.
     /// <summary>Serial of the payment certificate the bank verified; signed into the receipt.</summary>
     public string? DelegationSerial { get; init; }

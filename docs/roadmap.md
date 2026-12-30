@@ -80,7 +80,7 @@ These were kept out of the structural refactor (ADR D29) so that it stayed a pur
 
 | Item | Why | Done when |
 |---|---|---|
-| C2SP signed-note checkpoints for the audit log | interoperate with transparency-log tooling and witnesses instead of a project-specific JWS checkpoint | the trust authority serves C2SP checkpoints; `tools/mandate-verify` and the bank verify them; contracts/evidence.md has a version 4 (version 3 is reserved for task 2 decision evidence) |
+| C2SP signed-note checkpoints for the audit log | interoperate with transparency-log tooling and witnesses instead of a project-specific JWS checkpoint | the trust authority serves C2SP checkpoints; `tools/mandate-verify` and the bank verify them; contracts/evidence.md has a version 5 (3 is the decision evidence, 4 the external bank's signed answer) |
 | RFC 8785 (JCS) hashing of audit entries | the entry hash should not depend on one implementation's JSON encoding | entry hashes use JCS; Merkle vectors regenerated; an ADR records the migration of existing logs |
 | Token-based delegation as an alternative header | many deployments carry delegation in OAuth tokens (RFC 8693 actor claims) rather than X.509 | a decision record compares the two; if adopted, golden vectors for both and the differential test covers both |
 

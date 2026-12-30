@@ -30,6 +30,13 @@ openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -top
 openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$W/keys/receipt.pem"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/keys/obseal.pem" 2>/dev/null
 openssl pkey -in "$W/keys/obseal.pem" -pubout -out "$W/keys/obseal.pub.pem"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/keys/aspsp.pem" 2>/dev/null
+"$PY" - "$W/keys/aspsp.pem" > "$W/keys/aspsp-jwks.json" <<'PYTHON'
+import json, sys, jwt
+from cryptography.hazmat.primitives import serialization
+key = serialization.load_pem_private_key(open(sys.argv[1], "rb").read(), None).public_key()
+print(json.dumps({"keys": [{**jwt.algorithms.RSAAlgorithm.to_jwk(key, as_dict=True), "use": "sig", "kid": "aspsp-1", "key_ops": ["verify"]}]}))
+PYTHON
 KEK=$(head -c 32 /dev/urandom | base64)
 TICKET_KEY=$(head -c 32 /dev/urandom | base64)
 
@@ -56,7 +63,7 @@ async def m():
 asyncio.run(m())"
 
 echo "==> outside world (fakes)"
-"$PY" "$ROOT/tests/e2e/world.py" "$W/keys/obseal.pub.pem" > "$W/logs/world.log" 2>&1 &
+"$PY" "$ROOT/tests/e2e/world.py" "$W/keys/obseal.pub.pem" "$W/keys/aspsp.pem" > "$W/logs/world.log" 2>&1 &
 echo $! > "$W/pids"
 
 KC=http://127.0.0.1:58080/realms/mandate
@@ -115,6 +122,7 @@ BANK_ENV=(ASPNETCORE_ENVIRONMENT=Development ConnectionStrings__Bank="Host=127.0
   Bank__VrpApiBase=http://127.0.0.1:59000/aspsp/open-banking/v3.1/pisp/ Bank__VrpTokenEndpoint=http://127.0.0.1:59000/aspsp/as/token
   Bank__VrpClientId=tpp-client Bank__VrpTokenAudience=https://aspsp.example Bank__VrpSigningKeyFile=$W/keys/obseal.pem
   Bank__VrpSigningKeyId=obseal-1 Bank__VrpJwsIssuer=0015800001041RE/tpp-client
+  Bank__VrpResponseJwksFile=$W/keys/aspsp-jwks.json Bank__VrpResponseIssuer=0015800001041RHAAY Bank__VrpRequireSignedResponses=true
   DELEGATION_MODE=enforce DELEGATION_TRUST_BUNDLE_FILE=$TD/bundle.pem DELEGATION_REVOCATION_URL=$TRUST_URL/v1/revocations)
 env "${BANK_ENV[@]}" dotnet "$BANK_DLL" import-registry "$W/registry.json"
 env "${BANK_ENV[@]}" dotnet "$BANK_DLL" > "$W/logs/bank.log" 2>&1 &

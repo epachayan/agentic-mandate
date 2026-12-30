@@ -36,7 +36,7 @@ integration and end-to-end tests.
 | Network policies | `tools/test_network_policies.py`: every connection between workloads that one side lets in is let out by the other, and the trust authority has no path to the bank agent. Enforcement itself was tried by hand in a cluster (ADR D37) | `make policy` | PyYAML |
 | End to end | the whole user journey through all four real services over mTLS, delegation in `enforce` at the bank and the gateway, plus attack steps with a stolen orchestrator identity and the offline evidence check | `make e2e` |
 | Rogue-agent demo | containment and dispute story on the e2e stack (docs/demo.md); exits non-zero if an expected refusal does not happen | `make demo` | Postgres, NATS, OPA, Keycloak (see `tests/e2e/run.sh`) |
-| Hostile-custodian demo | 12 attacks by whoever holds the bank agent's database or receipt key, each with its stated result, on fake bundles (`test_hostile_custodian.py`) and on the demo's live bundle; exits non-zero if an attack is caught less, or goes further, than stated | `make mandate-verify`, `make demo` | the live part as above |
+| Hostile-custodian demo | 14 attacks by whoever holds the bank agent's database or receipt key, each with its stated result, on fake bundles (`test_hostile_custodian.py`) and on the demo's live bundle; exits non-zero if an attack is caught less, or goes further, than stated | `make mandate-verify`, `make demo` | the live part as above |
 
 Cross-language contracts are enforced, not documented: the intent hash has one set of golden
 vectors (`contracts/testdata/intent-vectors.json`) that all three implementations must reproduce,
@@ -97,7 +97,7 @@ full gate on the merged branch, tag `atl-complete`, 2026-11-20).
 
 | # | Scenario | Tests (file) |
 |---|---|---|
-| 1 | Normal bill payment end to end with delegation in enforce | e2e journey steps 1 to 14 plus "every payment call carried a delegation" and "evidence bundle v3 ... verifies offline" (`tests/e2e/journey.py`, `tests/e2e/delegation_steps.py`); `test_approval_path_end_to_end` (`services/orchestrator-py/tests/test_workflow.py`); `Enforce_over_http_rejects_before_the_store` (`DelegationGateTests.cs`) |
+| 1 | Normal bill payment end to end with delegation in enforce | e2e journey steps 1 to 14 plus "every payment call carried a delegation" and "evidence bundle v4 ... verifies offline" (`tests/e2e/journey.py`, `tests/e2e/delegation_steps.py`); `test_approval_path_end_to_end` (`services/orchestrator-py/tests/test_workflow.py`); `Enforce_over_http_rejects_before_the_store` (`DelegationGateTests.cs`) |
 | 2 | Payment sub-agent above the run ceiling: `ceiling_exceeds_parent` | `TestEveryRefusal` (`services/trust-go/internal/policy/policy_test.go`); `TestChildAcceptedExactlyWhenNarrowerOrEqual` (`internal/ca/narrowing_property_test.go`); vector `r8_ceiling_exceeds_parent`; e2e step "payment sub-agent above the run ceiling refused"; demo step (b) |
 | 3 | Child scope its parent lacks: `scope_widening` | `TestEveryRefusal`; `TestChildAcceptedExactlyWhenNarrowerOrEqual`; vector `r8_scope_widening` |
 | 4 | Payee or amount differs from the sub-agent certificate: hard deny | `test_payee_mismatch_delegation`, `test_amount_exceeds_delegation` (`policy/payments_test.rego`); vectors `r11_other_payee`, `r11_amount_above_ceiling`; `Real_policy_agrees_with_mirror_on_delegation` (`DelegationGateTests.cs`); e2e step "payee_mismatch_delegation"; demo step (b) |
@@ -141,6 +141,7 @@ late resubmission shows up as a second payment.
 | Postgres: constraints, round trip, one answer wins, migration backfill | `Postgres_keeps_an_unresolved_payment_until_the_bank_answers`, `Postgres_migration_treats_claimed_payments_as_possibly_sent` (`IntegrationTests.cs`) |
 | The user is told "not known", then the bank's answer | `test_unresolved_payment_is_reported_as_unknown_then_as_the_bank_answers` (`test_workflow.py`) |
 | Late messages carry a new notify-only certificate | `test_late_messages_get_a_new_notify_only_certificate`, `test_late_message_survives_a_trust_outage_without_a_new_certificate` (`test_delegation.py`) |
+| The external bank's signed answer: signature, pinned keys, right payment, stored whole, compared with the receipt (ADR D40) | `BankResponseTests` (6 tests, one on Postgres), `test_bank_response.py`; every rule removed in turn fails a test |
 | mandate-verify never reports an unresolved payment as an outcome | `test_unresolved_is_not_reported_as_an_outcome`, `test_operator_resolution_is_named_and_complete` |
 
 24 mutations (each rule above removed in a disposable copy, 2026-12-29) each made a named test fail.

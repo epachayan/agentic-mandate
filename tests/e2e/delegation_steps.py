@@ -104,7 +104,7 @@ def run(step, sub: str) -> None:
     rep = evidence.verify(files)
     assert not rep.failures, rep.failures
     bundle = json.loads(files["bundle"].read_text(encoding="utf-8"))
-    assert bundle["version"] == 3 and bundle["audit"]["inclusion"]["leaf_index"] == bundle["audit"]["entries"][-1]["seq"] - 1, bundle["audit"]
+    assert bundle["version"] == 4 and bundle["audit"]["inclusion"]["leaf_index"] == bundle["audit"]["entries"][-1]["seq"] - 1, bundle["audit"]
     assert bundle["decision_evidence"]["input_hash"] and bundle["decision_evidence"]["extraction_claim"]["source"] == "orchestrator_claim"
     answers = {a.question.id: a.verdict for a in rep.answers}  # ADR D38
     assert {q for q, v in answers.items() if v != "settled"} == {"bank_ledger_paid", "user_understood"}, answers
@@ -115,9 +115,14 @@ def run(step, sub: str) -> None:
     cut = copy.deepcopy(bundle)
     cut["audit"]["inclusion"]["path"] = cut["audit"]["inclusion"]["path"][:-1] or ["AAAA"]
     assert "inclusion_invalid" in evidence.verify(files, cut).kinds()
-    step(f"evidence bundle v3 for {pay_id} verifies offline ({len(rep.passed)} checks, {len(bundle['audit']['entries'])} audit entries "
+    said = json.loads(bundle["bank_response"]["body"])
+    said["Data"]["Status"] = "Rejected"
+    altered = {**bundle, "bank_response": {**bundle["bank_response"], "body": json.dumps(said)}}
+    assert evidence.verify(files, altered).kinds() == {"bank_response_invalid"}
+    step("the external bank's signed answer is in the bundle and settles bank_confirmed_paid; an altered one fails (bank_response_invalid)")
+    step(f"evidence bundle v4 for {pay_id} verifies offline ({len(rep.passed)} checks, {len(bundle['audit']['entries'])} audit entries "
          "proven in the signed tree head); a forged amount fails (intent_mismatch), a cut path fails (inclusion_invalid); "
-         "seven dispute questions are settled, the bank's ledger and the user's understanding stay undetermined")
+         "eight dispute questions are settled, the bank's ledger and the user's understanding stay undetermined")
 
     # a run agent cannot mint a payment sub-agent above its own ceiling
     r = c.post(f"{TRUST}/v1/agents", headers={**issue, "Idempotency-Key": f"{run_id}:run"}, json={

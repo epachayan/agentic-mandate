@@ -213,6 +213,10 @@ public static class BankApp
                 }
                 return handler;
             }).ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(20));
+            // Read here, so that unusable keys stop start-up instead of the first settlement.
+            var responses = string.IsNullOrWhiteSpace(opts.VrpResponseJwksFile)
+                ? null
+                : new BankResponseVerifier(File.ReadAllText(opts.VrpResponseJwksFile), opts.VrpResponseIssuer ?? "", VrpOptions.DefaultTrustAnchor);
             s.AddSingleton<IBankAdapter>(sp =>
             {
                 var rsa = RSA.Create();
@@ -226,6 +230,8 @@ public static class BankApp
                     SigningKeyId = opts.VrpSigningKeyId!,
                     JwsIssuer = opts.VrpJwsIssuer!,
                     FinancialId = opts.VrpFinancialId,
+                    Responses = responses,
+                    RequireSignedResponses = opts.VrpRequireSignedResponses,
                 }, rsa, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OpenBankingVrpAdapter>>());
             });
         }
