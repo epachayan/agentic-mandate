@@ -43,12 +43,12 @@ and `make audit` on `work/mandate-tasks`, and the owner's approval.
 
 Reviews, 2026-12-30: Codex reviewed tasks 2 and 4 and Claude Code reviewed Codex's fixes, adding one (no
 corrupted bundle stops mandate-verify). The owner then gave the go-ahead for tasks 6, 8 and the rest of 7, for a
-trial of the monitor in a test cluster, and for keeping certificates (no token-based delegation). The merge to main
-waits for them, unless the owner decides to merge first and do 6 and 7 afterwards.
+trial of the monitor in a test cluster, and for keeping certificates (no token-based delegation). All of it is done
+except the timestamps, which wait for the owner's choice of an authority.
 
-Final checks, 2026-12-30: on `c5040d9`, which holds everything merged except the two design drafts, the full run passed
-(11 of 11 suites, no bank test skipped), and lint, vulnerability scans and alert tests were clean. Repeat them if code
-changes.
+Final checks, 2026-12-30: on `9a75f45`, which holds every branch above, the full run passed (12 of 12 suites, live journey
+and both demos included), and lint, vulnerability scans, alert tests and the Kubernetes rendering were clean. Only this page has
+changed since. Repeat them if code changes.
 The sections "Standards alignment", "Operations" and "Before the repository is made public" below are not part of
 this merge.
 
