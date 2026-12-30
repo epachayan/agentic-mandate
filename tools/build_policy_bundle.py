@@ -7,11 +7,12 @@ bundle name in same-response provenance. No optimization or source rewrite occur
 from __future__ import annotations
 
 import argparse
-import gzip
 import io
 import json
+import struct
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "contracts" / "tools"))
@@ -21,8 +22,32 @@ OPA_VERSION = "1.10.1"
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def stored_gzip(body: bytes) -> bytes:
+    """Gzip with uncompressed blocks only (RFC 1951 3.2.4): a compressor's output differs between
+    zlib builds, so compressed bytes would depend on the machine that built the release."""
+    out = [b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"]
+    for start in range(0, len(body), 65535):
+        block = body[start:start + 65535]
+        final = start + 65535 >= len(body)
+        out.append(struct.pack("<BHH", final, len(block), len(block) ^ 0xFFFF) + block)
+    out.append(struct.pack("<II", zlib.crc32(body), len(body)))
+    return b"".join(out)
+
+
+def check_sources(root: Path) -> None:
+    """Refuse a policy or data file that the release would silently leave out."""
+    policy = root / "policy"
+    found = {path.relative_to(policy).as_posix() for pattern in ("*.rego", "*.json", "*.yaml", "*.yml")
+             for path in policy.rglob(pattern)}
+    unlisted = {name for name in found if not name.startswith("release/") and not name.endswith("_test.rego")}
+    unlisted -= {"payments.rego", "data/mandate_config.json"}
+    if unlisted:
+        raise ValueError("policy files not in the release: " + ", ".join(sorted(unlisted)))
+
+
 def release(root: Path = ROOT) -> dict[str, bytes]:
     """Return release bytes derived only from the reviewed Rego and data."""
+    check_sources(root)
     files = {
         "payments.rego": (root / "policy/payments.rego").read_bytes(),
         "data.json": (root / "policy/data/mandate_config.json").read_bytes(),
@@ -40,11 +65,8 @@ def release(root: Path = ROOT) -> dict[str, bytes]:
             info.size = len(body)
             info.mode = 0o444
             archive.addfile(info, io.BytesIO(body))
-    out = io.BytesIO()
-    with gzip.GzipFile(fileobj=out, mode="wb", filename="", mtime=0) as zipped:
-        zipped.write(raw.getvalue())
     result = {
-        "mandate": out.getvalue(),
+        "mandate": stored_gzip(raw.getvalue()),
         "inventory.json": canonical(inventory) + b"\n",
         "bank.env": (f"Bank__ExpectedPolicyHash={revision}\nBank__ExpectedOpaVersion={OPA_VERSION}\n").encode("ascii"),
     }

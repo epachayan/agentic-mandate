@@ -496,7 +496,14 @@ record `not_found` (question C, accepted for this reference system).
 
 ## Decision evidence (D36)
 
-*D36 (owner 2026-12-29; implemented on task 2 branch). Record what decided each payment.*
+*D36 (owner 2026-12-29, implemented 2026-12-30). Record what decided each payment.*
+
+**As built.** Two points differ from, or add to, the design below. The policy bundle is a gzip archive with
+stored (uncompressed) blocks: zlib builds compress differently, so a compressed archive had other bytes on
+Windows and Linux and the release check failed. And the all-or-none database constraint tests the version
+for NULL explicitly, because a CHECK that evaluates to NULL passes. The test that replaces the running
+bundle was run by hand (a second OPA with a changed policy was refused); the automated test pins another
+release against the running one. Test names are in [testing.md](testing.md).
 
 **Problem.** At `f52844e`, `Mandate.Bank.Domain/Policy.cs` records only `allow`,
 `require_approval` and `reasons`. `PaymentService.cs` does not save the decision with the payment.

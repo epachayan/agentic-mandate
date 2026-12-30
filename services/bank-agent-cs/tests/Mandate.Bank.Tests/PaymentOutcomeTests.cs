@@ -300,6 +300,30 @@ public sealed class PaymentOutcomeTests : IDisposable
     }
 
     [Test]
+    public async Task Receipt_preserves_decision_digest_through_resolution()
+    {
+        var accepted = await Accepted();
+        Assert.True(accepted.DecisionEvidenceHash is not null, "recorded at acceptance");
+        _bank.Reply = _ => Lost();
+        var interim = await RunUntilQuiet(accepted);
+        Assert.Equal(PaymentStatus.Unresolved, interim.Status, "setup");
+        await Reconcile(interim, ReconciliationOutcome.Rejected);
+        var final = await Current(accepted);
+        Assert.True(final.Status == PaymentStatus.Rejected && final.Receipt != interim.Receipt, "the final receipt replaces the interim one");
+        foreach (var p in new[] { interim, final })
+        {
+            Assert.Equal(1, Receipt(p).GetPayloadValue<int>("decision_evidence_version"), $"{p.Status} receipt, version");
+            Assert.Equal(accepted.DecisionEvidenceHash, Receipt(p).GetPayloadValue<string>("decision_evidence_hash"), $"{p.Status} receipt, digest");
+            Assert.Equal(accepted.DecisionEvidenceJson, p.DecisionEvidenceJson, $"{p.Status} payment, record");
+        }
+
+        // A payment accepted before D36 has no record, and its receipt must not claim one.
+        var legacy = final with { DecisionEvidenceJson = null, DecisionEvidenceHash = null, DecisionEvidenceVersion = null };
+        var receipt = new JsonWebToken(_signer.Sign(ReceiptClaims.For(legacy, _clock.Now)));
+        Assert.True(!receipt.Claims.Any(c => c.Type.StartsWith("decision_evidence", StringComparison.Ordinal)), "legacy receipt");
+    }
+
+    [Test]
     public async Task Not_found_needs_the_window_to_have_passed()
     {
         var p = await Unresolved(); // about 3 h after the first send

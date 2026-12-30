@@ -69,7 +69,8 @@ Version 3 keeps version 2's audit segment, signed tree head and inclusion proof.
 (`v1/data/mandate/payments/decision`), `policy_hash`, `inventory`, `provenance`, `decision_id`
 (string or null), `input`, `input_hash`, `evaluated_at`, `decision`, `commit_checks`, and
 `extraction_claim`. The signed receipt adds `decision_evidence_version: 1` and
-`decision_evidence_hash`, which is unpadded base64url SHA-256 of RFC 8785 JCS over that object.
+`decision_evidence_hash`, which is unpadded base64url SHA-256 of RFC 8785 JCS over that object. Numbers are
+integers from -(2^53 - 1) to 2^53 - 1; shared vectors: `contracts/testdata/decision-canonical-vectors.json`.
 Every new submit acceptance keeps these bytes for the evidence lifetime; replay and all later
 receipt statuses reuse them.
 
@@ -99,8 +100,8 @@ release. No policy replay is required to verify version 3 integrity.
 | Failure | Check |
 |---|---|
 | `bundle_malformed` | the document has the fields above with the right types, `version` 1, 2 or 3 |
-| `decision_evidence_missing` | version 3 lacks its object or either signed receipt claim |
-| `decision_evidence_mismatch` | version downgrade of a new receipt; wrong canonical digest, inventory, provenance, identity, input, accepting decision, commit check or extraction-claim shape |
+| `decision_evidence_missing` | version 3 lacks its object, a required member of it, or either signed receipt claim |
+| `decision_evidence_mismatch` | version downgrade of a new receipt; a value of the wrong type; wrong canonical digest, inventory, provenance, identity, input, accepting decision, commit check or extraction-claim shape |
 | `receipt_invalid` | ES256 signature against the bank agent JWKS, `typ` `mandate-receipt+jwt`, `iss`, `jti` equals `payment_id`, `status` one of settled, failed, rejected, unresolved; `resolved_by` is `operator` and comes with a non-empty `bank_reference`, neither appears without the other, and never on an unresolved receipt |
 | `assertion_missing` | the receipt names an `approval_jti` but the bundle has no assertion |
 | `assertion_invalid` | ES256 signature against the gateway JWKS, `typ` `mandate-approval+jwt`, `iss`, `aud` `bank-agent`, `decision` `approved`, `accepted_at` within `[iat - 30 s, exp + 30 s]` |

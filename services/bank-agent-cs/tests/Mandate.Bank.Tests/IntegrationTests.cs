@@ -22,7 +22,7 @@ namespace Mandate.Bank.Tests;
 /// <summary>PostgresStore under the same scenarios as InMemoryStore. Needs MANDATE_TEST_PG (empty database).</summary>
 public sealed class StoreContractTests
 {
-    private static async Task<(PostgresStore Store, NpgsqlDataSource Db, string Schema)> Fresh()
+    internal static async Task<(PostgresStore Store, NpgsqlDataSource Db, string Schema)> Fresh()
     {
         var baseCs = Environment.GetEnvironmentVariable("MANDATE_TEST_PG")!;
         var schema = "t" + Guid.NewGuid().ToString("N")[..12];
@@ -247,6 +247,30 @@ public sealed class OpaIntegrationTests
                         $"mirror drift at {amount}/{prior}/{spent}: opa={string.Join(',', real.Reasons)} mirror={string.Join(',', fake.Reasons)}");
                 }
             }
+        }
+    }
+
+    [Test, RequiresEnv("MANDATE_TEST_OPA_URL")]
+    public async Task Policy_provenance_must_match_the_activated_bundle()
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(Environment.GetEnvironmentVariable("MANDATE_TEST_OPA_URL")!) };
+        var release = TestPolicyRelease.Current();
+        var input = new PolicyInput("2026-11-07T10:00:00Z", new("mandate-agent"), Fixtures.Subject, ["payments:initiate"],
+            new(100, "INR", "payee-bescom"), new(true, "active", 1), new("authorised", "INR", 1_000_000, 5_000_000, 0, null), new(false, false));
+        async Task<PolicyDecision> Ask(PolicyRelease? pin) =>
+            await new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance, pin).EvaluateAsync(input, CancellationToken.None);
+
+        var pinned = await Ask(release);
+        Assert.True(pinned.Allow && pinned.Trace!.PolicyHash == release.Hash, "the running OPA serves the committed release: " + string.Join(',', pinned.Reasons));
+        var reported = JsonElement.Parse(pinned.Trace!.ProvenanceJson);
+        Assert.Equal(release.Hash, reported.GetProperty("bundles").GetProperty("mandate").GetProperty("revision").GetString(), "OPA's own revision");
+        Assert.Equal("1.10.1", reported.GetProperty("version").GetString(), "OPA's own version");
+        foreach (var (pin, why) in new (PolicyRelease?, string)[] {
+            (release with { Hash = "A" + release.Hash[1..] }, "another policy is pinned"),
+            (release with { Version = "1.10.0" }, "another engine is pinned"), (null, "nothing is pinned") })
+        {
+            var refused = await Ask(pin);
+            Assert.True(!refused.Allow && refused.Trace is null && refused.Reasons.SequenceEqual(["policy_provenance_invalid"]), why);
         }
     }
 

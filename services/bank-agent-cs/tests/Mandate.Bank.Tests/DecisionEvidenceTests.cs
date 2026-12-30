@@ -47,6 +47,42 @@ public sealed class DecisionEvidenceTests
     }
 
     [Test]
+    public async Task Decision_input_canonical_bytes_are_the_sent_bytes()
+    {
+        // The offline verifier runs the same vectors (tools/test_build_policy_bundle.py).
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Paths.Contracts, "testdata", "decision-canonical-vectors.json")));
+        foreach (var v in doc.RootElement.GetProperty("valid").EnumerateArray())
+        {
+            var canonical = CanonicalJson.Encode(v.GetProperty("json").GetString()!);
+            Assert.Equal(v.GetProperty("canonical").GetString(), canonical, v.GetProperty("name").GetString()!);
+            Assert.Equal(v.GetProperty("sha256").GetString(), CanonicalJson.Hash(canonical), v.GetProperty("name").GetString()!);
+        }
+        foreach (var v in doc.RootElement.GetProperty("invalid").EnumerateArray())
+        {
+            Assert.Throws<JsonException>(() => CanonicalJson.Encode(v.GetProperty("json").GetString()!), v.GetProperty("name").GetString()!);
+        }
+
+        var sent = new List<string>();
+        using var client = new HttpClient(new StubHandler(async request =>
+        {
+            sent.Add(Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync()));
+            return StubHandler.Json(HttpStatusCode.OK, Answer(TestPolicyRelease.Current()));
+        })) { BaseAddress = new Uri("http://opa/") };
+        var opa = new OpaPolicyEngine(client, NullLogger<OpaPolicyEngine>.Instance, TestPolicyRelease.Current());
+        var decision = await opa.EvaluateAsync(Input() with { Subject = "\u0c95 <a>&\"+\"" }, CancellationToken.None);
+        Assert.Equal("{\"input\":" + decision.Trace!.InputJson + "}", sent.Single(), "one request, and its input is the recorded text byte for byte");
+        Assert.True(sent[0].Contains("\u0c95 <a>&\\\"+\\\"", StringComparison.Ordinal), "text is sent unescaped, as RFC 8785 writes it");
+        Assert.True(!sent[0].Contains("valid_to", StringComparison.Ordinal), "an absent optional field is left out");
+
+        var refused = await opa.EvaluateAsync(Input() with { Intent = new(CanonicalJson.MaxInteger + 1, "INR", "payee-bescom") }, CancellationToken.None);
+        Assert.True(!refused.Allow && refused.Reasons.SequenceEqual(["policy_input_invalid"]) && sent.Count == 1, "an inexact number is refused, not sent");
+    }
+
+    private static string Answer(PolicyRelease release) =>
+        "{\"result\":{\"allow\":true,\"require_approval\":false,\"reasons\":[]}," +
+        "\"provenance\":{\"version\":\"1.10.1\",\"bundles\":{\"mandate\":{\"revision\":\"" + release.Hash + "\"}}}}";
+
+    [Test]
     public async Task Pinned_response_keeps_exact_sent_input_and_bad_provenance_fails_closed()
     {
         var release = TestPolicyRelease.Current();

@@ -10,7 +10,9 @@ import datetime as dt
 import http.server
 import io
 import json
+import shutil
 import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -197,6 +199,22 @@ class MonitorTest(unittest.TestCase):
             with contextlib.suppress(am.TamperError):
                 am.check(self.state, self.log, self.keys, mv.TRUST_ISS, NOW + i, 300)
         self.assertEqual(len(list((self.state.dir / "failures").iterdir())), am.MAX_EVIDENCE)
+
+
+class ImageTest(unittest.TestCase):
+    def test_the_image_holds_every_module_the_monitor_imports(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            for line in (root / "tools/audit-monitor/Dockerfile").read_text(encoding="ascii").splitlines():
+                if line.startswith("COPY "):
+                    *sources, target = line.split()[1:]
+                    (Path(directory) / target).mkdir(parents=True, exist_ok=True)
+                    for source in sources:
+                        shutil.copy(root / source, Path(directory) / target)
+            # -E and the empty folder: only the copied files can satisfy an import.
+            run = subprocess.run([sys.executable, "-E", "tools/audit-monitor/audit_monitor.py", "--help"],
+                                 cwd=directory, capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 class Pki:

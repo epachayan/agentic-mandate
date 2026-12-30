@@ -7,7 +7,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Mandate.Bank.Infrastructure;
 
-/// <summary>Evaluates the exact canonical input with a pinned OPA bundle and same-response provenance.</summary>
+/// <summary>
+/// Asks the OPA sidecar (policy/payments.rego) and keeps the exact input sent. Fails closed: a transport
+/// error, timeout, non-200, malformed result, or a policy or engine other than the pinned one is a hard deny.
+/// </summary>
 public sealed class OpaPolicyEngine(HttpClient http, ILogger<OpaPolicyEngine> log, PolicyRelease? release = null) : IPolicyEngine
 {
     public const string DecisionPath = PolicyTrace.QueryPath;

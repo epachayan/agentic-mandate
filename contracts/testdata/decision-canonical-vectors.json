@@ -1,0 +1,123 @@
+{
+  "description": "Canonical JSON for decision evidence (ADR D36): RFC 8785, integers only. Used by the bank and the offline verifier.",
+  "valid": [
+    {
+      "name": "nested member order and array order",
+      "json": "{\"z\":1,\"a\":{\"c\":[3,1,2],\"b\":{}}}",
+      "canonical": "{\"a\":{\"b\":{},\"c\":[3,1,2]},\"z\":1}",
+      "sha256": "PJiyrf6l4CQbooc8WD9r_2Wy9ZjYLwE61LGckCMT99g"
+    },
+    {
+      "name": "members sort by code unit, not alphabet",
+      "json": "{\"a\":1,\"B\":2,\"_\":3,\"A\":4,\"\u0c95\":5,\"\u00e0\":6}",
+      "canonical": "{\"A\":4,\"B\":2,\"_\":3,\"a\":1,\"\u00e0\":6,\"\u0c95\":5}",
+      "sha256": "0spqAvTegCX3_w4InJS75BDFa95VvGhEirw72PpJDPE"
+    },
+    {
+      "name": "whitespace is dropped",
+      "json": " { \"a\" : [ true , false , null ] } ",
+      "canonical": "{\"a\":[true,false,null]}",
+      "sha256": "ZVYnUJaKYI1EEgVHfUKQTSjcHHQnTQiTLowmFdf777A"
+    },
+    {
+      "name": "UTF-16 order puts a surrogate pair before U+E000",
+      "json": "{\"\ue000\":1,\"\ud800\udc00\":2}",
+      "canonical": "{\"\ud800\udc00\":2,\"\ue000\":1}",
+      "sha256": "nUzccd2mA8QvmyHYjQwv_DGnbNG9Rh1zWUBs8WmEXx4"
+    },
+    {
+      "name": "escaped and literal Unicode are the same text",
+      "json": "{\"n\":\"\\u0c95\\u00e9\",\"m\":\"\u0c95\u00e9\"}",
+      "canonical": "{\"m\":\"\u0c95\u00e9\",\"n\":\"\u0c95\u00e9\"}",
+      "sha256": "0LasMmcn1bZrjpX4RDZ0cXcWbUddnfKkp9gm7MR4wSI"
+    },
+    {
+      "name": "no Unicode normalisation",
+      "json": "[\"e\\u0301\",\"\\u00e9\"]",
+      "canonical": "[\"e\u0301\",\"\u00e9\"]",
+      "sha256": "0FagnGUdq1XOuPMLNJ7CHeRxvfXOSpTbfynclZT1TsM"
+    },
+    {
+      "name": "control characters use the short or lower-case form",
+      "json": "\"\\u0008\\u0009\\u000A\\u000c\\u000d\\u001F\\u0000\"",
+      "canonical": "\"\\b\\t\\n\\f\\r\\u001f\\u0000\"",
+      "sha256": "lPbwMdx6mvvVyLzQyGkdqlafB03yWyMKUwLQ3NbMhWs"
+    },
+    {
+      "name": "only quote and backslash are escaped otherwise",
+      "json": "\"\\/<>&+\\u2028\\u007f\\\"\"",
+      "canonical": "\"/<>&+\u2028\u007f\\\"\"",
+      "sha256": "Hu2wtdNJpZ_TF-5o6bmc5WbfYipf_cIFhB3LBynw1Bw"
+    },
+    {
+      "name": "integer limits",
+      "json": "[9007199254740991,-9007199254740991,0,-0]",
+      "canonical": "[9007199254740991,-9007199254740991,0,0]",
+      "sha256": "l-26_cTb9Eq_WBqLpXM3RpMa7yparLuyQJYvqQVu4_o"
+    },
+    {
+      "name": "empty strings and containers",
+      "json": "{\"\":[],\"a\":\"\"}",
+      "canonical": "{\"\":[],\"a\":\"\"}",
+      "sha256": "dg96yJhLByHd6P4_Sa_n0v5YKBeauXDONGREFiKTm0U"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "duplicate member",
+      "json": "{\"x\":1,\"x\":1}"
+    },
+    {
+      "name": "duplicate member written with an escape",
+      "json": "{\"a\":1,\"\\u0061\":2}"
+    },
+    {
+      "name": "nested duplicate member",
+      "json": "{\"a\":[{\"x\":1,\"x\":2}]}"
+    },
+    {
+      "name": "fraction",
+      "json": "{\"n\":1.5}"
+    },
+    {
+      "name": "integral fraction",
+      "json": "{\"n\":1.0}"
+    },
+    {
+      "name": "exponent",
+      "json": "{\"n\":1e2}"
+    },
+    {
+      "name": "above the exact integer range",
+      "json": "{\"n\":9007199254740992}"
+    },
+    {
+      "name": "below the exact integer range",
+      "json": "{\"n\":-9007199254740992}"
+    },
+    {
+      "name": "beyond 64 bits",
+      "json": "{\"n\":18446744073709551616}"
+    },
+    {
+      "name": "lone high surrogate",
+      "json": "{\"s\":\"\\ud800\"}"
+    },
+    {
+      "name": "lone low surrogate",
+      "json": "{\"s\":\"\\udc00\"}"
+    },
+    {
+      "name": "lone surrogate in a member name",
+      "json": "{\"\\ud800\":1}"
+    },
+    {
+      "name": "NaN",
+      "json": "{\"n\":NaN}"
+    },
+    {
+      "name": "infinity",
+      "json": "{\"n\":-Infinity}"
+    }
+  ]
+}

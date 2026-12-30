@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import tarfile
@@ -9,11 +10,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from build_policy_bundle import ROOT, release, validate_archive
-from decision_canonical import MAX_INTEGER, canonical, digest, loads
+from build_policy_bundle import ROOT, release, stored_gzip, validate_archive
+from decision_canonical import MAX_INTEGER, canonical, digest, digest_bytes, loads
 
 
 class CanonicalTest(unittest.TestCase):
+    def test_shared_vectors(self) -> None:
+        """The bank runs the same file (Decision_input_canonical_bytes_are_the_sent_bytes)."""
+        vectors = loads((ROOT / "contracts/testdata/decision-canonical-vectors.json").read_bytes())
+        for vector in vectors["valid"]:
+            with self.subTest(vector["name"]):
+                body = canonical(loads(vector["json"]))
+                self.assertEqual(body.decode("utf-8"), vector["canonical"])
+                self.assertEqual(digest_bytes(body), vector["sha256"])
+        for vector in vectors["invalid"]:
+            with self.subTest(vector["name"]), self.assertRaises(ValueError):
+                canonical(loads(vector["json"]))
+
     def test_nested_utf16_order_and_escapes(self) -> None:
         self.assertEqual(canonical({"\ue000": [True, None], "\U00010000": {"b": 2, "a": "\n"}}),
                          ('{"' + chr(0x10000) + '":{"a":"\\n","b":2},"' + chr(0xE000) + '":[true,null]}').encode())
@@ -35,6 +48,31 @@ class BundleTest(unittest.TestCase):
         policy_hash = digest(inventory)
         self.assertIn(policy_hash.encode(), a["bank.env"])
         validate_archive(a["mandate"], inventory, policy_hash)
+
+    def test_archive_bytes_do_not_depend_on_the_compressor(self) -> None:
+        archive = release()["mandate"]
+        self.assertEqual(archive[10] & 0b110, 0, "the first deflate block is stored, not compressed")
+        for size in (0, 1, 65535, 65536, 200_000):
+            with self.subTest(size=size):
+                body = bytes(i % 251 for i in range(size))
+                self.assertEqual(gzip.decompress(stored_gzip(body)) if size else b"", body)
+
+    def test_policy_inventory_covers_code_and_data(self) -> None:
+        for name in ("extra.rego", "data/extra.json", "data/more/limits.yaml"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "policy/data/more").mkdir(parents=True)
+                for source in ("policy/payments.rego", "policy/payments_test.rego", "policy/data/mandate_config.json"):
+                    (root / source).write_bytes((ROOT / source).read_bytes())
+                before = release(root)
+                self.assertEqual(before, release())
+                (root / "policy" / name).write_text("package extra\n", encoding="ascii")
+                with self.assertRaisesRegex(ValueError, name):
+                    release(root)
+                (root / "policy" / name).unlink()
+                config = root / "policy/data/mandate_config.json"
+                config.write_bytes(config.read_bytes() + b"\n")
+                self.assertNotEqual(before["bank.env"], release(root)["bank.env"], "data changes the policy hash too")
 
     def test_changed_source_changes_revision(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

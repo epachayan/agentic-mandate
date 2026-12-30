@@ -14,6 +14,49 @@ RECORD = {"version", "payment_id", "subject", "intent_hash", "accepted_at", "que
           "commit_checks", "extraction_claim"}
 
 
+MANDATE = ("status", "currency", "max_individual_minor", "period_limit_minor", "period_spent_minor")
+# Required members by object. `valid_to`, `delegation` and some delegation claims are optional.
+REQUIRED: dict[str, tuple[str, ...]] = {
+    "": tuple(sorted(RECORD)),
+    "provenance": ("version", "bundles"),
+    "provenance.bundles": ("mandate",),
+    "provenance.bundles.mandate": ("revision",),
+    "input": ("now", "actor", "subject", "scopes", "intent", "payee", "mandate", "approval"),
+    "input.actor": ("client_id",),
+    "input.intent": ("amount_minor", "currency", "payee_id"),
+    "input.payee": ("registered", "status", "prior_payments"),
+    "input.mandate": MANDATE,
+    "input.approval": ("present", "valid"),
+    "input.delegation": ("mode", "present", "valid", "revoked", "scopes", "max_amount_minor"),
+    "decision": ("allow", "require_approval", "reasons"),
+    "commit_checks": ("accepted", "mandate"),
+    "commit_checks.mandate": MANDATE,
+    "extraction_claim": ("source", "availability"),
+}
+CLAIM = {"supplied": ("configured_model", "reported_model", "provider_request_id", "prompt_hash"),
+         "unavailable": ("reason",)}
+
+
+def _absent(record: dict) -> str | None:
+    """The first required member that is not there. A value of the wrong type is a mismatch, not absent."""
+    for path, members in REQUIRED.items():
+        value: Any = record
+        for step in filter(None, path.split(".")):
+            value = value.get(step) if isinstance(value, dict) else None
+        if path == "extraction_claim" and isinstance(value, dict):
+            availability = value.get("availability")
+            members += CLAIM.get(availability, ()) if isinstance(availability, str) else ()
+        if isinstance(value, dict):
+            for member in members:
+                if member not in value:
+                    return f"{path}.{member}".lstrip(".")
+    for index, item in enumerate(record["inventory"] if isinstance(record["inventory"], list) else []):
+        for member in ("path", "sha256"):
+            if isinstance(item, dict) and member not in item:
+                return f"inventory[{index}].{member}"
+    return None
+
+
 def _need(value: Any, condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -38,6 +81,10 @@ def check(bundle: dict, receipt: dict, report: Any) -> None:
     record = bundle.get("decision_evidence")
     if not isinstance(record, dict) or not all(key in receipt for key in claims):
         report.fail("decision_evidence_missing", "version 3 needs its record and both signed receipt claims")
+        return
+    absent = _absent(record)
+    if absent is not None:
+        report.fail("decision_evidence_missing", "the record has no " + absent)
         return
     try:
         _need(record, set(record) == RECORD and record["version"] == 1, "record fields or version")

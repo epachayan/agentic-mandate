@@ -5,6 +5,9 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 
+# The policy bundle is a gzip archive without an extension; its bytes are checked in CI.
+policy/release/mandate binary
+
 *.pdf binary
 *.png binary
 *.jpg binary

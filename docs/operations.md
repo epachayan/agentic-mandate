@@ -144,6 +144,9 @@ the new key and drop the old one after an hour.
 volume; copy them out first. To repeat the check by hand:
 `python tools/mandate-verify/mandate_verify.py consistency old.jws new.jws proof.json --trust-jwks trust-jwks.json`.
 Never delete the stored head to clear the alert: `state_missing` means that someone already did.
+The one exception is a very first `init` that crashed between its two files: `heads.log` exists, `head.jws`
+does not, a check says `state_missing` and `init` says `already_initialised`. Confirm that no check has ever
+succeeded in this environment, copy `heads.log` out, remove it, and run `init` again.
 `state_invalid` means that `head.jws` and `heads.log` disagree or were altered: compare both with the
 head you kept outside the cluster. A disk that lost part of a write can also cause it.
 `AuditLogCheckFailed` stays on while the failed job exists; delete the job once the cause is resolved.
