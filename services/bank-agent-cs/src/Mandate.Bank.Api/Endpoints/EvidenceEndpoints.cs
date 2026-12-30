@@ -35,7 +35,7 @@ internal static class EvidenceEndpoints
                 EvidenceStatus.Ready => Results.Json(Bundle(export)),
                 EvidenceStatus.NotFound => ProblemResults.Problem(404, "not_found", "payment not found", null),
                 EvidenceStatus.Unavailable => ProblemResults.Problem(409, "evidence_unavailable",
-                    "evidence exists once the payment is terminal and was made with a delegation", null),
+                    "evidence exists once the payment is final or unresolved and was made with a delegation", null),
                 EvidenceStatus.TrustAuthorityUnconfigured => ProblemResults.Problem(503, "trust_authority_unconfigured",
                     "no trust authority to fetch the audit proof from", null),
                 _ => ProblemResults.Problem(502, "audit_proof_unavailable", export.Detail ?? "audit proof unavailable", null),
@@ -43,13 +43,13 @@ internal static class EvidenceEndpoints
         }).RequireAuthorization(); // any valid token; EvidenceAccess decides, with a typed refusal
     }
 
-    /// <summary>The evidence bundle, version 2 (contracts/evidence.md).</summary>
-    private static Dictionary<string, object?> Bundle(EvidenceExport export)
+    /// <summary>Version 2 (legacy), 3 (decision evidence) or 4 (and the external bank's signed answer); contracts/evidence.md.</summary>
+    internal static Dictionary<string, object?> Bundle(EvidenceExport export)
     {
         var p = export.Payment!;
-        return new Dictionary<string, object?>
+        var bundle = new Dictionary<string, object?>
         {
-            ["version"] = 2,
+            ["version"] = p.DecisionEvidenceJson is null ? 2 : p.BankResponse is null ? 3 : 4,
             ["payment_id"] = p.Id,
             ["intent"] = JsonSerializer.Deserialize<JsonElement>(PaymentIntentJson.Serialize(p.Intent)),
             ["accepted_at"] = export.AcceptedAt,
@@ -59,5 +59,10 @@ internal static class EvidenceEndpoints
             ["receipt"] = p.Receipt,
             ["audit"] = export.Audit,
         };
+        if (p.DecisionEvidenceJson is not null)
+            bundle["decision_evidence"] = JsonSerializer.Deserialize<JsonElement>(p.DecisionEvidenceJson);
+        if (p.DecisionEvidenceJson is not null && p.BankResponse is { } answer)
+            bundle["bank_response"] = new Dictionary<string, object?> { ["body"] = answer.Body, ["signature"] = answer.Signature };
+        return bundle;
     }
 }

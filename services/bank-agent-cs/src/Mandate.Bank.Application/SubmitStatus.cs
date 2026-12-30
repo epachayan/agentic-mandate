@@ -20,4 +20,5 @@ public enum SubmitStatus
     Forbidden,
     Invalid,
     MandateUnavailable,
+    ProvenanceInvalid,
 }

@@ -1,5 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+namespace: mandate   # as the base: otherwise the settings below land in another namespace, under names no pod refers to
 resources:
   - ../../base
 images:
@@ -7,6 +8,8 @@ images:
   - { name: ghcr.io/epachayan/mandate-orchestrator, newTag: "1.0.0" }
   - { name: ghcr.io/epachayan/mandate-bank-agent, newTag: "1.0.0" }
   - { name: ghcr.io/epachayan/mandate-trust, newTag: "1.0.0" }
+  - { name: ghcr.io/epachayan/mandate-audit-monitor, newTag: "1.0.0" }
+  - { name: ghcr.io/epachayan/mandate-mcp, newTag: "1.0.0" }
 configMapGenerator:
   - name: gateway-config
     literals:
@@ -54,8 +57,22 @@ configMapGenerator:
       - Bank__VrpTokenAudience=https://as.bank.example
       - Bank__VrpSigningKeyId=REPLACE_ME
       - Bank__VrpJwsIssuer=REPLACE_ME_ORG_ID/REPLACE_ME_SOFTWARE_ID
+      - Bank__StatusReaderIds__0=spiffe://mandate.internal/ns/mandate/sa/mcp-server
       - DELEGATION_MODE=enforce
       - DELEGATION_TRUST_ISSUER=https://trust-authority.mandate.example
+  - name: mcp-server-config
+    literals:
+      - MANDATE_MCP_ENV=production
+      - MANDATE_MCP_RESOURCE_URL=https://mcp.mandate.example/mcp
+      - MANDATE_MCP_ALLOWED_CLIENTS=REPLACE_ME_CLIENT_ID
+      - MANDATE_MCP_OIDC_ISSUER=https://id.mandate.example/realms/mandate
+      - MANDATE_MCP_OIDC_TOKEN_ENDPOINT=https://id.mandate.example/realms/mandate/protocol/openid-connect/token
+      - MANDATE_MCP_OIDC_JWKS_URL=https://id.mandate.example/realms/mandate/protocol/openid-connect/certs
+      - MANDATE_MCP_CLIENT_KEY_ID=mcp-2026a
+      - MANDATE_MCP_BANK_URL=https://bank-agent.mandate.svc:8443
+  - name: audit-monitor-config
+    literals:
+      - TRUST_ISSUER=https://trust-authority.mandate.example
   - name: trust-authority-config
     literals:
       - TRUST_ENV=production

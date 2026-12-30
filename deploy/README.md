@@ -3,7 +3,8 @@
 | Path | Purpose |
 |---|---|
 | `keycloak/configure.py` | idempotent Keycloak 26 realm setup: clients, scopes, audience mappers, token exchange |
-| `k8s/base/` | Kubernetes manifests for the three services, SPIRE identities, NetworkPolicies, OTel collector |
+| `k8s/base/mcp.yaml` | the MCP server for other agents (ADR D39); its config is `mcp-server-config` in the production overlay |
+| `k8s/base/` | Kubernetes manifests for the five services and the audit log monitor, SPIRE identities, NetworkPolicies, OTel collector |
 | `k8s/overlays/production/` | production overlay; values marked `REPLACE_ME` must come from your secret manager |
 | `compose/` | local stack (infrastructure + services, external APIs faked) for development |
 
@@ -17,6 +18,8 @@ KC_URL=https://idp.example KC_ADMIN=admin KC_ADMIN_PASSWORD=... \
 ```
 
 `--agent-secret` and `--dev-user` exist for development only; production uses `private_key_jwt`.
+The MCP server and its clients are optional: `--mcp-jwks-url` and one `--mcp-client <client id>=<redirect URI>` per client
+(docs/operations.md, "Registering an MCP client").
 
 ## Kubernetes
 
@@ -24,6 +27,13 @@ KC_URL=https://idp.example KC_ADMIN=admin KC_ADMIN_PASSWORD=... \
 kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production
 # or: kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/production
 ```
+
+Needs Kubernetes 1.29 or later: the audit monitor's `spiffe-helper` is a native sidecar (an init container with
+`restartPolicy: Always`), which older clusters do not run beside the job. Also SPIRE with its controller manager and
+the SPIFFE CSI driver (trust domain `mandate.internal`), and a network plugin that enforces NetworkPolicies.
+
+An operator Job (kill switch, reconciliation, evidence export) runs in the `mandate` namespace with the service account
+`trust-operator` and the label `app.kubernetes.io/name: trust-operator`; its identity and its network access depend on both.
 
 What the manifests provide: SPIFFE identities per service account (`ClusterSPIFFEID`), PDBs and
 zone spreading, HPA on CPU (gateway, bank agent), KEDA on JetStream consumer lag (orchestrator),

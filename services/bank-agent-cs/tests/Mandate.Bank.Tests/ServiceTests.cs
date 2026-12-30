@@ -17,6 +17,46 @@ public sealed class ServiceTests
         Service().SubmitAsync(Fixtures.Caller, key, reference, intent, assertion, CancellationToken.None);
 
     [Test]
+    public async Task Extraction_claim_is_absent_from_policy_input_and_replay_cannot_replace_it()
+    {
+        var intent = Fixtures.Intent();
+        var assertion = FakeApprovals.Make(Fixtures.Subject, intent.Hash(), "claim-1");
+        var claim = ExtractionClaim.Parse(JsonElement.Parse("""
+            {"source":"orchestrator_claim","availability":"unavailable","reason":"not_supplied"}
+            """));
+        var first = await Service().SubmitAsync(Fixtures.Caller, "claim-1:pay", "claim-1", intent, assertion,
+            CancellationToken.None, extractionClaimJson: claim);
+        Assert.Equal(SubmitStatus.Accepted, first.Status, "accepted");
+        var input = _policy.Inputs.Single();
+        var json = CanonicalJson.Encode(JsonSerializer.Serialize(input, new JsonSerializerOptions {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        }));
+        Assert.True(!json.Contains("extraction_claim", StringComparison.Ordinal), "claim is not sent to OPA");
+        Assert.True(JsonElement.Parse(json).EnumerateObject().Select(p => p.Name)
+            .Order(StringComparer.Ordinal).SequenceEqual(new[] { "actor", "approval", "intent", "mandate", "now", "payee", "scopes", "subject" }),
+            "exact policy input fields");
+        var changed = ExtractionClaim.Parse(JsonElement.Parse("""
+            {"source":"orchestrator_claim","availability":"unavailable","reason":"legacy_checkpoint"}
+            """));
+        var otherStore = Fixtures.SeededStore();
+        var otherPolicy = new RegoMirrorPolicy();
+        var otherService = new PaymentService(otherStore, otherStore, otherPolicy, new FakeApprovals(), _clock,
+            NullLogger<PaymentService>.Instance);
+        var other = await otherService.SubmitAsync(Fixtures.Caller, "claim-2:pay", "claim-1", intent, assertion,
+            CancellationToken.None, extractionClaimJson: changed);
+        Assert.Equal(SubmitStatus.Accepted, other.Status, "metadata variant accepted identically");
+        Assert.Equal(CanonicalJson.Encode(JsonSerializer.Serialize(_policy.Inputs.Single())),
+            CanonicalJson.Encode(JsonSerializer.Serialize(otherPolicy.Inputs.Single())), "complete policy input unchanged");
+        Assert.Equal(first.Decision!.Allow, other.Decision!.Allow, "same authorization decision");
+        var replay = await Service().SubmitAsync(Fixtures.Caller, "claim-1:pay", "claim-1", intent, assertion,
+            CancellationToken.None, extractionClaimJson: changed);
+        Assert.Equal(SubmitStatus.Replayed, replay.Status, "same authority and idempotency despite metadata change");
+        Assert.Equal(first.Payment!.DecisionEvidenceHash, replay.Payment!.DecisionEvidenceHash, "immutable first claim");
+        Assert.Equal(1, _policy.Calls, "replay did not evaluate policy");
+    }
+
+    [Test]
     public async Task First_payment_to_payee_needs_approval_then_succeeds_with_it()
     {
         var intent = Fixtures.Intent();

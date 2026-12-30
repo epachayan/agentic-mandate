@@ -243,6 +243,8 @@ leaves of an append-only Merkle tree; leaf index = `seq - 1`.
   the consistency proof of RFC 9162 2.1.4 that the tree of size `first` is a prefix of the tree of
   size `second`. A monitor keeping signed tree heads checks every new one against the last it
   holds; a log that rewrote any entry cannot produce a proof that verifies.
+- A caller listed in `MONITOR_IDS` may use the checkpoint and consistency routes only; every other
+  route answers `403 monitor_read_only` (ADR D37).
 - Sizes are positive, `seq <= tree_size`, `first <= second`, and none above the current size
   (`400 invalid_request` otherwise). Proof hashes are b64url.
 

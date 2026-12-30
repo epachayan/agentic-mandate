@@ -32,6 +32,8 @@ public static class BankApp
         var opts = builder.Configuration.GetSection("Bank").Get<BankOptions>() ?? new BankOptions();
         builder.Services.AddSingleton(opts);
         ProductionSettings.Validate(opts, builder.Configuration, builder.Environment);
+        if (ProductionSettings.IsStrict(builder.Environment.EnvironmentName))
+            PolicyRelease.Load(opts.ExpectedPolicyHash, opts.ExpectedOpaVersion, opts.PolicyInventoryFile);
         var delegation = DelegationOptions.From(builder.Configuration);
         delegation.Validate(builder.Environment);
         builder.Services.AddSingleton(delegation);
@@ -56,6 +58,7 @@ public static class BankApp
         {
             app.Use(InternalPortOnly.Middleware(new Uri(opts.InternalUrl).Port)); // tests bind one URL of their own
         }
+        app.Use(StatusReaderOnly.Middleware(opts));
         app.UseAuthentication();
         app.UseAuthorization();
         Endpoints.Map(app);
@@ -96,7 +99,7 @@ public static class BankApp
                 {
                     ServerCertificateSelector = (_, _) => svid.Current,
                     ClientCertificateMode = ClientCertificateMode.RequireCertificate,
-                    ClientCertificateValidation = (cert, _, _) => svid.ValidatePeer(cert, [.. opts.AllowedCallerIds, .. opts.EvidenceOperatorIds], out _),
+                    ClientCertificateValidation = (cert, _, _) => svid.ValidatePeer(cert, [.. opts.AllowedCallerIds, .. opts.EvidenceOperatorIds, .. opts.StatusReaderIds], out _),
                     SslProtocols = System.Security.Authentication.SslProtocols.Tls13,
                 });
             });
@@ -163,8 +166,10 @@ public static class BankApp
     /// <summary>The OPA policy engine beside the money (AGENTS.md invariant 3).</summary>
     private static void AddPolicy(IServiceCollection s, BankOptions opts)
     {
-        s.AddHttpClient<OpaPolicyEngine>(c => c.BaseAddress = new Uri(opts.OpaUrl));
-        s.AddSingleton<IPolicyEngine>(sp => sp.GetRequiredService<OpaPolicyEngine>());
+        s.AddHttpClient("opa", c => c.BaseAddress = new Uri(opts.OpaUrl));
+        s.AddSingleton<IPolicyEngine>(sp => new OpaPolicyEngine(sp.GetRequiredService<IHttpClientFactory>().CreateClient("opa"),
+            sp.GetRequiredService<ILogger<OpaPolicyEngine>>(),
+            PolicyRelease.Load(opts.ExpectedPolicyHash, opts.ExpectedOpaVersion, opts.PolicyInventoryFile)));
     }
 
     /// <summary>Verification of gateway-signed approval assertions, with the gateway's JWKS over mTLS.</summary>
@@ -209,6 +214,10 @@ public static class BankApp
                 }
                 return handler;
             }).ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(20));
+            // Read here, so that unusable keys stop start-up instead of the first settlement.
+            var responses = string.IsNullOrWhiteSpace(opts.VrpResponseJwksFile)
+                ? null
+                : new BankResponseVerifier(File.ReadAllText(opts.VrpResponseJwksFile), opts.VrpResponseIssuer ?? "", VrpOptions.DefaultTrustAnchor);
             s.AddSingleton<IBankAdapter>(sp =>
             {
                 var rsa = RSA.Create();
@@ -222,6 +231,8 @@ public static class BankApp
                     SigningKeyId = opts.VrpSigningKeyId!,
                     JwsIssuer = opts.VrpJwsIssuer!,
                     FinancialId = opts.VrpFinancialId,
+                    Responses = responses,
+                    RequireSignedResponses = opts.VrpRequireSignedResponses,
                 }, rsa, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OpenBankingVrpAdapter>>());
             });
         }
@@ -280,6 +291,7 @@ public static class BankApp
         s.AddSingleton<PaymentService>();
         s.AddSingleton(new SettlementOptions());
         s.AddSingleton<SettlementProcessor>();
+        s.AddSingleton<ReconciliationService>();
         s.AddSingleton<OutboxRelay>();
         s.AddHostedService<SettlementWorker>();
         s.AddHostedService<OutboxWorker>();

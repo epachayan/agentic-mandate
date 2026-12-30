@@ -22,6 +22,9 @@ public sealed class ProductionSettingsTests
         VrpSigningKeyFile = "/secrets/obseal/key.pem",
         VrpSigningKeyId = "kid",
         VrpJwsIssuer = "org/software",
+        ExpectedPolicyHash = "test-release-hash",
+        ExpectedOpaVersion = "1.10.1",
+        PolicyInventoryFile = "policy/release/inventory.json",
     };
 
     private static readonly (string Name, Action<BankOptions> Change, string? Db, string Want)[] Refusals =
@@ -45,6 +48,9 @@ public sealed class ProductionSettingsTests
         ("no vrp base", o => o.VrpApiBase = null, SecureDb, "Bank:VrpApiBase must be an https:// URL"),
         ("http vrp token", o => o.VrpTokenEndpoint = "http://as/token", SecureDb, "Bank:VrpTokenEndpoint must be an https:// URL"),
         ("no vrp signing key", o => o.VrpSigningKeyFile = " ", SecureDb, "Bank:VrpSigningKeyFile is required"),
+        ("no policy hash", o => o.ExpectedPolicyHash = "", SecureDb, "Bank:ExpectedPolicyHash"),
+        ("wrong OPA version", o => o.ExpectedOpaVersion = "0.1.0", SecureDb, "Bank:ExpectedPolicyHash"),
+        ("no inventory", o => o.PolicyInventoryFile = "", SecureDb, "Bank:ExpectedPolicyHash"),
     ];
 
     [Test]

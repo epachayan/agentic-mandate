@@ -5,7 +5,7 @@ for agent rules; human contributors follow the same rules through CONTRIBUTING.m
 
 ## What this repo is
 Mandate: a reference system for an AI agent that acts for a user over WhatsApp, email and a bank.
-Four services and their shared code:
+Five services and their shared code:
 
 | Path | What | Language |
 |---|---|---|
@@ -13,15 +13,16 @@ Four services and their shared code:
 | `services/orchestrator-py` | the agent: a LangGraph workflow (the model extracts, code decides) | Python |
 | `services/bank-agent-cs` | the bank agent: payments, payee registry, OPA policy beside the money | C# |
 | `services/trust-go` | the trust authority: agent certificates, revocation, audit log | Go |
+| `services/mcp-py` | the MCP server: other agents read payment status; it cannot pay (ADR D39) | Python |
 | `libs/go` | Go code the gateway and the trust authority share (ADR D28) | Go |
 | `contracts/` | wire contracts, schemas, golden vectors and the reference verifier | JSON, Python |
 | `policy/` | OPA policy for payments | Rego |
-| `deploy/`, `tests/e2e/`, `tools/` | Kubernetes and compose, the end-to-end journey and demo, mandate-verify | |
+| `deploy/`, `tests/e2e/`, `tools/` | Kubernetes and compose, the end-to-end journey and demo, mandate-verify, audit-monitor | |
 
 Infrastructure: Keycloak, OPA, NATS JetStream, Postgres, SPIFFE/SPIRE mTLS.
 
 Read before changing anything: README.md, docs/architecture.md, docs/security.md,
-docs/decisions.md (ADRs D1 to D29), and CONTRIBUTING.md "Code structure and naming" (ADR D29).
+docs/decisions.md (all ADRs), and CONTRIBUTING.md "Code structure and naming" (ADR D29).
 
 ## Status
 - The Agent Trust Layer is complete: a certificate authority for agents (root, trust-authority
@@ -31,7 +32,10 @@ docs/decisions.md (ADRs D1 to D29), and CONTRIBUTING.md "Code structure and nami
   risks: docs/trust-layer/REPORT.md.
 - The structural refactor is complete (ADRs D28 and D29): shared libs/go, one layering and one
   naming glossary in every service, linters enforced in CI.
-- Next work is listed in docs/roadmap.md. Take items from there; do not invent requirements.
+- Current work: docs/roadmap.md, "Status". It says what is merged, on which branch the rest is and what it
+  waits for. Everything is collected on the branch `work/mandate-tasks`, also on GitHub; the owner approves one merge
+  from it to main. Take items from the roadmap; do not invent requirements. Update the status row with your
+  merge.
 
 ## Invariants you must not break (from CONTRIBUTING.md and docs/decisions.md)
 1. The model extracts; it never decides. No LLM output may influence scopes, ceilings, payees or
@@ -72,6 +76,7 @@ docs/decisions.md (ADRs D1 to D29), and CONTRIBUTING.md "Code structure and nami
 | Trust authority | `make trust` (MANDATE_TEST_PG_DSN for the Postgres store tests) |
 | Bank agent | `make bank` (MANDATE_TEST_PG, MANDATE_TEST_OPA_URL for integration tests) |
 | Orchestrator | `make orchestrator` (MANDATE_TEST_PG_URL) |
+| MCP server | `make mcp` |
 | Contracts, vectors, differential | `make contracts`, `make delegation-diff` |
 | Everything unit-level | `make test` |
 | Static checks | `make lint` (ruff, mypy, golangci-lint, dotnet format), `make audit` |

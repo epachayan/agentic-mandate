@@ -23,7 +23,7 @@ public static class PaymentEvents
     {
         var data = new StatusChangedData(
             p.Id, p.ClientReference, p.Subject, p.IntentHash, p.Status.Wire(),
-            previous?.Wire(), p.Reason, p.Status.IsTerminal() ? p.Receipt : null,
+            previous?.Wire(), p.Reason, p.Status.HasReceipt() ? p.Receipt : null,
             at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", System.Globalization.CultureInfo.InvariantCulture));
         var id = Ids.New("evt_");
         var envelope = new Dictionary<string, object?>

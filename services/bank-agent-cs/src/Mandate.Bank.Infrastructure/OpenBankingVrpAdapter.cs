@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Mandate.Bank.Application;
+using Mandate.Bank.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -22,7 +23,13 @@ public sealed record VrpOptions
     public string? FinancialId { get; init; }             // x-fapi-financial-id, if the ASPSP requires it
     public required string SigningKeyId { get; init; }    // kid registered in the directory (OBSeal)
     public required string JwsIssuer { get; init; }       // http://openbanking.org.uk/iss
-    public string TrustAnchor { get; init; } = "openbanking.org.uk";
+    public string TrustAnchor { get; init; } = DefaultTrustAnchor;
+    public const string DefaultTrustAnchor = "openbanking.org.uk";
+
+    /// <summary>The bank's pinned response keys (ADR D40). Null: response signatures are not looked at.</summary>
+    public BankResponseVerifier? Responses { get; init; }
+    /// <summary>Treat an answer without a signature as no answer.</summary>
+    public bool RequireSignedResponses { get; init; }
 }
 
 /// <summary>
@@ -86,16 +93,17 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         };
         req.Headers.Add("x-idempotency-key", i.IdempotencyKey);
         req.Headers.Add("x-jws-signature", DetachedSignature(payload));
-        return await SendAsync(req, sent: true, ct);
+        return await SendAsync(req, sent: true, new ExpectedPayment(i.EndToEndId, i.Intent, i.Creditor), null, i.SendBefore, ct);
     }
 
-    public async Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct)
+    public async Task<BankResult> GetStatusAsync(string bankPaymentId, ExpectedPayment expected, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(options.ApiBase, "domestic-vrps/" + Uri.EscapeDataString(bankPaymentId)));
-        return await SendAsync(req, sent: false, ct);
+        return await SendAsync(req, sent: false, expected, bankPaymentId, null, ct);
     }
 
-    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, CancellationToken ct)
+    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, ExpectedPayment expected,
+        string? bankPaymentId, DateTimeOffset? sendBefore, CancellationToken ct)
     {
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
         req.Headers.Add("x-fapi-interaction-id", Guid.NewGuid().ToString());
@@ -104,6 +112,11 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
             req.Headers.Add("x-fapi-financial-id", options.FinancialId);
         }
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        // Last, because the token above can take any time: this request has provably not been sent.
+        if (clock.GetUtcNow() >= sendBefore)
+        {
+            throw new BankTransientException("too late to send with this idempotency key");
+        }
         HttpResponseMessage resp;
         try
         {
@@ -124,12 +137,14 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
+            var signed = await SignedAsync(resp, sent, expected, bankPaymentId, ct);
             switch (resp.StatusCode)
             {
                 case HttpStatusCode.Created or HttpStatusCode.OK:
                     try
                     {
-                        return MapStatus(text);
+                        var result = MapStatus(signed?.Body ?? text);
+                        return result.Outcome == BankOutcome.Pending ? result : result with { Response = signed };
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
                     {
@@ -142,16 +157,22 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                 case HttpStatusCode.Unauthorized:
                     _token = null; // expired or revoked; next attempt fetches a new one
                     throw new BankTransientException("access token rejected");
-                case HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable:
-                    throw new BankTransientException($"bank throttled ({(int)resp.StatusCode})");
-                case >= HttpStatusCode.InternalServerError:
-                    // Open Banking: a 5xx may or may not have been processed.
+                case HttpStatusCode.TooManyRequests:
+                    throw new BankTransientException("bank throttled (429)");
+                case HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError or < HttpStatusCode.BadRequest:
+                    // May or may not have been processed. A 503 counts too: a proxy can send it after the
+                    // bank acted (ADR D35).
                     if (sent)
                     {
                         throw new BankOutcomeUnknownException($"bank error {(int)resp.StatusCode}");
                     }
                     throw new BankTransientException($"bank error {(int)resp.StatusCode}");
                 default:
+                    if (!sent)
+                    {
+                        // A refused status query says nothing about the payment.
+                        throw new BankTransientException($"status query refused ({(int)resp.StatusCode})");
+                    }
                     string? code;
                     try
                     {
@@ -159,16 +180,42 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
                     {
-                        if (sent)
-                        {
-                            throw new BankOutcomeUnknownException("bank rejection response could not be parsed after submission", ex);
-                        }
-                        throw new BankTransientException("bank rejection response could not be parsed", ex);
+                        throw new BankOutcomeUnknownException("bank rejection response could not be parsed after submission", ex);
                     }
                     code ??= $"http_{(int)resp.StatusCode}";
                     log.LogWarning("bank rejected request: {Status} {Code}", (int)resp.StatusCode, code);
-                    return new BankResult(BankOutcome.Rejected, null, code);
+                    return new BankResult(BankOutcome.Rejected, null, code) { RequestRefused = true };
             }
+        }
+    }
+
+    /// <summary>The verified signed answer, or null when there is none to verify. A wrong signature, an answer about
+    /// another payment or on other terms, or a missing signature where one is required leaves the outcome unknown (ADR D40).</summary>
+    private async Task<SignedBankResponse?> SignedAsync(HttpResponseMessage resp, bool sent, ExpectedPayment expected, string? bankPaymentId,
+        CancellationToken ct)
+    {
+        if (options.Responses is null)
+        {
+            return null;
+        }
+        var accepted = resp.StatusCode is HttpStatusCode.Created or HttpStatusCode.OK;
+        if (!resp.Headers.TryGetValues("x-jws-signature", out var values))
+        {
+            return accepted && options.RequireSignedResponses ? throw NoAnswer("bank response is not signed") : null;
+        }
+        var signed = options.Responses.Verify(await resp.Content.ReadAsByteArrayAsync(ct), string.Join(',', values), out var refusal);
+        if (signed is null)
+        {
+            throw NoAnswer("bank response signature: " + refusal);
+        }
+        return accepted && BankResponseVerifier.AboutAnother(signed, expected, bankPaymentId) is { } why
+            ? throw NoAnswer("signed bank response: " + why)
+            : signed;
+
+        Exception NoAnswer(string why)
+        {
+            log.LogError("{Problem}; the outcome is treated as unknown", why);
+            return sent ? new BankOutcomeUnknownException(why) : new BankTransientException(why);
         }
     }
 

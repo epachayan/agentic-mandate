@@ -24,7 +24,7 @@ ca = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameO
       .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier("spiffe://mandate.internal")]), critical=False)
       .sign(ca_key, hashes.SHA256()))
 bundle = ca.public_bytes(serialization.Encoding.PEM)
-for name in ("gateway", "orchestrator", "bank-agent", "trust-authority", "trust-operator"):
+for name in ("gateway", "orchestrator", "bank-agent", "trust-authority", "trust-operator", "audit-monitor", "mcp-server"):
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     key = ec.generate_private_key(ec.SECP256R1())

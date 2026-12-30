@@ -397,3 +397,503 @@ fix remains binding sender domains to payees in the bank registry (D31's later i
 bundling the full public-suffix list (it says where registrations happen, not who owns a name, so
 `bescom.xyz` would still pass), and disabling sender-based auto-payment outright (owner's choice
 to keep it for the default suffixes).
+
+## Payment outcomes (D35)
+
+*D35 (fix, owner 2026-12-29). A payment that may have reached the
+bank is never recorded as failed or rejected without the bank's word.*
+
+**Problem.** The settlement worker signed a final receipt it could not support in six cases, and could
+send a payment again in a seventh. Each was reproduced against the code at f52844e with a fake bank:
+
+| # | Case | Recorded before |
+|---|---|---|
+| 1 | every reply lost until `MaxUnknownOutcomeAttempts` (about 3 h) | failed, `outcome_unknown` |
+| 2 | seven lost replies, then one 503, 401 or token outage (the shared attempt counter meets the lower transient cap) | failed, `bank_unavailable` |
+| 3 | crash after the POST and before the save; the payee is suspended before the restart | failed, `payee_unavailable` |
+| 4 | repeated unexpected errors while handling the reply | failed, `internal_error` |
+| 5 | a lost reply, then a 4xx on the resubmission | rejected |
+| 6 | a status poll answered 403, 404 or 408 | rejected |
+| 7 | the worker is down past the bank's idempotency window (24 h for Open Banking) | the payment is sent again |
+
+The user was then told "No money left your account", the period reservation was released, and step 3
+of the reconciliation runbook made the worker send once more after the window. The worker also claims
+50 payments under a 2 minute lease with a 20 s bank timeout, so a slow batch could outlive its lease
+and two workers could send the same payment.
+
+**Decision.**
+
+1. *Record the send before sending.* A new column `first_sent_at` is saved, version-checked, before
+   the first POST, and every later POST is preceded by a version-checked save too. The status itself
+   still changes only with the outcome, so events keep their order. A worker whose save fails does
+   not send, which also closes the expired-lease race. The marker is cleared only when that first attempt provably
+   never left (no connection, no token) or the bank refused to process it (401, 429). Once an
+   attempt was ambiguous it is never cleared.
+2. *Final states need proof.* With `first_sent_at` set, `failed` is reachable only through
+   reconciliation; the state machine and a database CHECK (`payments_failed_needs_proof`) both hold
+   this. `rejected` needs the bank's rejection of a first, unambiguous attempt, or a
+   `Rejected` status for the payment itself. A 4xx on a resubmission or a status poll is not an
+   outcome, and neither is a 408. A 503 to a POST counts as ambiguous, because a proxy can send it
+   after the bank acted (question A, accepted). Registry checks apply only before the first send.
+3. *A new non-terminal state, `unresolved`.* A payment enters it when the attempts run out, when
+   unexpected errors repeat after a send, when the resubmission deadline passes, or when status
+   polls have had no answer for 6 h. It leaves only
+   to settled, rejected or failed.
+4. *A resubmission deadline by time, not only by count.* No POST is made later than
+   `first_sent_at` + 23 h (the 24 h window less a margin; configurable downwards only). The worker
+   checks it, and the adapter checks it again after it has a token, immediately before the POST.
+5. *Reconciliation.* With a bank payment id the worker keeps polling, slowly. Without one there is
+   no automatic answer: Open Banking VRP v3.1.10 looks a payment up only by `DomesticVRPId`. An
+   operator asks the bank and records the answer through `POST /v1/payments/{id}/reconciliation`,
+   under the D27 rules (operator mTLS peer, operator client) with a new scope
+   `payments:reconcile`, an Idempotency-Key, and a required bank reference. It accepts settled,
+   rejected or not_found; not_found becomes `failed` and is refused until the 24 h window has
+   passed, or if the bank has acknowledged the payment with an id. It cannot create or send a payment. The runbook's SQL update is removed.
+6. *The reservation is held.* `unresolved` counts towards the period limit.
+7. *Receipts and evidence.* `unresolved` gets a signed interim receipt (`status: unresolved`), so
+   evidence can be exported during a dispute; the final receipt replaces it. A receipt settled by an
+   operator says so (`resolved_by`) and carries the bank reference. mandate-verify accepts the
+   status and reports the outcome as not determined, never as paid or unpaid.
+8. *The user is told the truth.* On `unresolved`: the outcome is not known yet, the bank is being
+   asked, do not pay this bill again. A second message gives the final result. "No money left your
+   account" is sent only for a proven failed or rejected payment.
+9. *Late messages need a certificate.* A run certificate lives 30 minutes and an expired one cannot
+   be renewed, so the enforcing gateway would refuse these messages. The orchestrator gets a new
+   certificate for the same run from the existing default row of the scope table, which grants
+   `notify:send` only. If the trust authority is down the message is refused and counted (D24).
+
+**Migration (0004, expand then contract).** Add the column, the status, the receipt rule and the
+index changes. Backfill `first_sent_at = created_at` for every non-terminal payment a worker has
+ever claimed (`version > 0`): it may have been sent. Consumers that read the status (orchestrator,
+event schema) are deployed before a bank that emits it. Every old settlement worker must be stopped,
+with no request in flight, before 0004 runs, and must not be started again: an old replica does not
+record its sends. The CHECK protects only the rows the backfill marked; it cannot see an unrecorded
+send by an old replica that claims a payment later.
+
+**Existing tests that changed.** `Unparseable_201_body_counts_attempts` asserted case 1 and now
+expects `unresolved`. `Error_mapping` asserted that a 503 to a POST is transient and now expects an
+unknown outcome.
+
+**Rejected.** Raising the attempt cap (delays the false receipt, does not prevent it). Leaving the
+payment `submitted` for ever (hides it from the user and from operators). Treating a missing answer
+as failed after a longer wait (time is not the bank's word). Automatic resubmission under a new key
+(it is a second payment).
+
+**Trade-offs.** Some payments stay open until a person acts, and hold the user's period limit
+meanwhile. The guarantee against paying twice rests on the bank honouring its idempotency key inside
+the window; Mandate cannot prove that alone. An operator can record a wrong answer: the receipt then
+names it as an operator's statement, not the bank's.
+
+**Limits.** The hour between 23 h and 24 h has to cover the clock difference between replicas, the 20 s
+request timeout and any pause of the process between the last check and the send. Replicas need
+synchronised clocks. A process suspended for longer than the rest of that hour at exactly that point
+could still send late: no check on our side can prevent it, only the bank refusing old requests.
+Nothing stops the user from asking for the same bill again in a new message while the
+first payment is unresolved: that is a new run with its own approval (T6a), and only the message
+"do not pay this bill again" and the held reservation stand against it. The reservation counts in the
+period in which the payment was accepted, not in later ones. One operator is enough to
+record `not_found` (question C, accepted for this reference system).
+
+## Decision evidence (D36)
+
+*D36 (owner 2026-12-29, implemented 2026-12-30). Record what decided each payment.*
+
+**As built.** Two points differ from, or add to, the design below. The policy bundle is a gzip archive with
+stored (uncompressed) blocks: zlib builds compress differently, so a compressed archive had other bytes on
+Windows and Linux and the release check failed. And the all-or-none database constraint tests the version
+for NULL explicitly, because a CHECK that evaluates to NULL passes. The test that replaces the running
+bundle was run by hand (a second OPA with a changed policy was refused); the automated test pins another
+release against the running one. Test names are in [testing.md](testing.md).
+
+**Problem.** At `f52844e`, `Mandate.Bank.Domain/Policy.cs` records only `allow`,
+`require_approval` and `reasons`. `PaymentService.cs` does not save the decision with the payment.
+`Mandate.Bank.Infrastructure/Policy.cs` discards everything outside OPA's result. Kubernetes,
+compose and the e2e runner load loose policy files; Kubernetes enables console decision logs,
+but none provides a durable acceptance-linked decision record. Both `policy/payments.rego` and
+`policy/data/mandate_config.json` affect the answer. The orchestrator's `config.py` selects the
+model; `llm.py` has unversioned prompt constants and returns structured fields without response
+metadata. Today's evidence proves authorization and attribution, not the policy or extraction
+that preceded acceptance. These observations concern the baseline, not task 1's implementation.
+
+**Decision.** After D35 merges, task 2 adds evidence
+version 3. C2SP checkpoints move to version 4.
+
+1. *Identify the policy OPA used, including its data.* Use one immutable, unoptimized snapshot
+   bundle named `mandate`, containing all payment Rego and data, with no loose-file overlays or
+   other bundles. Its manifest owns the whole data namespace. Build a sorted content inventory:
+   an array sorted by ASCII path, of objects with `path` (bundle-relative ASCII path) and `sha256` (base64url without
+   padding over exact file bytes). It includes every Rego module and JSON data document,
+   initially `payments.rego` and `data.json` containing `mandate_config`; the builder checks that
+   this data equals the source config. No tests, generated manifest, signatures or inventory file
+   enter that array. Define `policy_hash = base64url_nopad(SHA-256(UTF-8(JCS(inventory))))`.
+   Archive the inventory and exact source bytes in the release artifact store by this hash.
+   Manifest `revision` is exactly that hash, avoiding a self-referential archive hash.
+
+   The trusted release build independently checks that the archive contains precisely the
+   inventoried policy/data and no extra policy inputs, and emits the bank's expected hash from
+   the same artifact. Pin the bundle artifact in deployment; disable policy/data mutation and require
+   a deployment to change revisions (polling, if used, serves only that immutable artifact).
+   Ask `POST /v1/data/mandate/payments/decision?provenance=true`
+   on every evaluation and persist that response's `provenance.bundles.mandate.revision` and OPA
+   version. Never fetch provenance in a separate request. Accept only the configured bundle name,
+   revision and tested OPA version, with a well-formed decision. Missing, extra, stale or mismatched
+   provenance is `policy_provenance_invalid`: fail closed before acceptance, hold no reservation
+   and send nothing. Configuration must not turn this into observe mode in production or staging.
+
+   OPA's [Data API provenance](https://www.openpolicyagent.org/docs/rest-api#provenance) includes
+   activated bundle revisions and engine version in the response. Its
+   [bundle manifest](https://www.openpolicyagent.org/docs/management-bundles#bundle-file-format)
+   carries a publisher-selected revision; a revision is not an OPA-computed content hash.
+   [Bundle roots](https://www.openpolicyagent.org/docs/management-bundles#bundle-file-format)
+   define ownership, and bundle-managed policy/data normally resist REST modification. Our build,
+   immutable deployment and access restrictions establish the content-to-revision link. OPA and
+   the bank remain trusted computing base; provenance is their report, not remote attestation.
+
+   | Alternative | What it establishes | Decision and mismatch handling |
+   |---|---|---|
+   | Bundle revision plus same-response provenance | Which activated release OPA reports for this query; our checked inventory identifies that release's code and data | Chosen; unknown revision or engine version fails closed |
+   | Digest stored in policy data and returned with the decision | Which digest value the evaluated rule read, provided the rule actually returns it | Rejected alone: edited Rego/data can keep an old digest; missing/mismatch would still have to fail closed |
+   | Bank hashes mounted files | Which bytes the bank can read at that moment | Rejected as execution proof: OPA may have loaded older bytes; disk hash mismatch fails readiness but disk agreement cannot validate an evaluation |
+
+   Console logs are diagnostic only. [OPA decision logs](https://www.openpolicyagent.org/docs/management-decision-logs)
+   can carry input, result, bundle revision and a decision id; record a returned id when available,
+   but do not depend on asynchronous log delivery for the acceptance transaction.
+
+2. *Capture the input actually sent.* Create the snake_case `PolicyInput` JSON once, with the
+   existing null-omission rules, and canonicalize that object with full
+   [RFC 8785 JCS](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2). Send those canonical
+   bytes as the value of the HTTP `input` member. Hash only that value, excluding the HTTP wrapper,
+   URL and headers: `input_hash = base64url_nopad(SHA-256(input_bytes))`. Store the canonical UTF-8
+   bytes alongside the hash, not a second serialization of a mutable object. Reject duplicate
+   members, invalid Unicode, nonfinite numbers and non-integer numeric inputs; bound integers to
+   the exactly representable range `[-9007199254740991, 9007199254740991]` before OPA. Preserve array
+   order and string code points; omit optional fields rather than invent defaults. The flat-string
+   intent canonicalizer (D12) cannot be reused without extending and testing nested objects,
+   arrays, booleans and numbers.
+
+   Store the input so an operator can recompute the recorded decision using the archived policy
+   and pinned engine. It retains subject id, actor client id/scopes, payee id, amount/currency,
+   mandate limits and usage, prior-payment count, approval-validity flags, verified delegation
+   claims and evaluation time. No email body, user message, raw prompt, tokens, bank credentials,
+   account numbers or model response enter this record. Apply D27 operator-only export, existing
+   database protections and the same lifetime as the payment's evidence (owner's
+   answers below). Erasing the input later makes recomputation unavailable; a hash
+   alone does not restore it. Policy source artifacts contain configuration, not per-user input.
+
+3. *Record the submit decision that led to the committed payment.* A dry-run `evaluate` is not
+   evidence of acceptance. Persist the successful `submit` evaluation's exact input, policy
+   identity, engine version and result in the same transaction as payment, approval consumption,
+   idempotency row, reservation and outbox event. Store the full result (`allow`,
+   `require_approval`, ordered `reasons`) and evaluation time. An OPA allow still needs the
+   existing locked mandate/period checks (D32); record their accepted outcome and the actual
+   locked mandate values and spent amount separately as `commit_checks`. Do not claim the earlier
+   OPA input was the locked snapshot. A refusal at commit creates no accepted-decision record.
+
+   An idempotent replay returns the original record and never re-evaluates or replaces it, even
+   after a policy/configuration change. In a concurrent insert race only the winning transaction's
+   evidence survives; the losing request returns the winner. Settlement, reconciliation and D35's
+   interim/final receipt replacement reuse the same immutable acceptance record. Policy changes
+   cannot rewrite what accepted an existing payment.
+
+4. *Label extraction provenance as a claim.* Choose an optional, bounded `extraction_claim`
+   object on the payment submission. It contains `source: orchestrator_claim`, configured model
+   identifier, provider-reported model identifier (nullable), provider request id (nullable), and
+   `prompt_hash`. Define the prompt hash over a versioned JCS descriptor containing exact system
+   prompt constants, human-message template, truncation limits and structured-output JSON schemas
+   for both classification and extraction. Archive that descriptor with the orchestrator release;
+   exclude substituted user/email text. Capture the metadata at extraction and checkpoint it so a
+   resumed run does not claim today's configuration for yesterday's extraction. None comes from
+   model-generated structured fields. A provider alias can drift; configured and reported names
+   remain claims, not proof that a provider ran a particular model or prompt.
+
+   Missing metadata does not grant or remove payment authority: record an explicit
+   `availability: unavailable` with reason `not_supplied`, or `legacy_checkpoint`. A supplied claim
+   has `availability: supplied`; required model/prompt fields must then be present and bounded,
+   else the request is malformed. Optional provider fields remain explicit nulls. The bank never
+   fills gaps from its own current configuration. Preserve the first accepted claim on replay;
+   exclude it from the payment's existing authority/idempotency fingerprint so retrying with new
+   metadata cannot change an accepted payment or create a second one.
+
+   Binding its digest into the trust authority's payment-certificate audit entry would establish
+   that the orchestrator made the claim by issuance time, with an independently logged copy. It
+   would still not establish truth, would extend trust issuance/audit contracts and couple
+   reissuance to extraction metadata. Reject that option for task 2; the signed bank receipt
+   binds the claim the bank received at acceptance. Keep D19's shared-SVID limitation explicit.
+
+5. *Keep evidence out of authority.* Pass extraction metadata in a separate application value
+   used only after authorization to build the evidence record. It never enters `PolicyInput`,
+   fixed scope mapping, configured ceilings, registry matching or payee selection. The
+   existing `test_no_model_output_can_add_a_scope` and
+   `test_adversarial_understanding_cannot_widen_the_run_certificate`
+   (`services/orchestrator-py/tests/test_delegation.py`) remain regression tests. Add proposed
+   `test_extraction_provenance_cannot_change_authority` there: vary every metadata field and its
+   absence while holding extraction fixed, then compare scopes, ceiling, payee and payment intent.
+   Add proposed bank `Extraction_claim_is_absent_from_policy_input` in `ServiceTests.cs`, comparing
+   the complete serialized input against a field allow-list and asserting identical authorization
+   decisions across metadata variants. Both must fail when metadata is wired into authority or
+   forwarded to OPA. These are required tests to implement, not claims about tests existing today.
+
+6. *One receipt digest binds the record.* Define `decision_evidence` schema version 1 as one
+   immutable object: payment id, subject, intent hash, accepted_at, query path, policy hash,
+   inventory, same-response provenance, canonical input as a JSON object, input hash, evaluation
+   time, decision result, `commit_checks` and extraction claim/availability. Each field is required;
+   explicit null is permitted only where specified above. Use JCS and the same base64url SHA-256
+   convention to compute `decision_evidence_hash`. Receipt claims directly include
+   `decision_evidence_version: 1` and `decision_evidence_hash`; all detailed values live in the
+   bundle's `decision_evidence`. The receipt's existing ids, intent hash and acceptance time must
+   equal the record's. Store canonical evidence bytes so export does not rebuild old claims.
+   D35 interim and final receipts carry that same digest; outcome and resolution provenance stay
+   in the receipt under D35, outside the acceptance object.
+
+   Version 3 exports retain version 2's audit/Merkle format and add this record. Verify its schema,
+   receipt binding, input hash, inventory hash, provenance revision, identity bindings and accepting
+   result (`allow: true` plus successful commit checks). Do not require an archived policy artifact
+   to check integrity; replaying Rego is a separate audit exercise, not a new offline verdict.
+   Engine reports and commit checks remain bank assertions. Versions 1 and 2 retain their original
+   verification rules and report decision evidence as unavailable. Prevent downgrade: a receipt
+   containing either new decision claim requires bundle version 3 and both claims; wrapping that
+   receipt in version 1 or 2 must fail. Legacy receipts without either claim can still verify.
+
+7. *Name failures.* Add `decision_evidence_missing` for a version 3 bundle/receipt with an absent
+   record, required member or digest claim. Add `decision_evidence_mismatch` for a changed value,
+   malformed supplied value, hash/identity/provenance mismatch, non-accepting result or downgrade
+   attempt. Check presence first, then schema and binding. An explicit valid `unavailable`
+   extraction claim passes integrity with a visible limitation; deleting that availability value
+   fails. Do not present it as authenticated model provenance or as a failed payment. Preserve
+   existing receipt, approval, certificate and audit failure names and D35's unknown-outcome rule.
+
+8. *Migration and required tests.* Migration `0005` adds nullable canonical evidence bytes/hash
+   and an evidence schema marker to payments, with an all-or-none constraint. Existing rows stay
+   legacy; do not fabricate history or re-sign old receipts. New code requires a complete record
+   for every newly accepted payment. Deploy the verifier accepting version 3 first, then migrate,
+   then replace all old bank replicas (API and settlement) before enabling version 3 acceptance/export; old
+   writers must be drained, not allowed to create new unevidenced payments indefinitely. Legacy
+   in-flight payments settle using the legacy receipt/bundle path. Receipt replacement must not
+   erase the digest. Contract changes and updates to security, testing, API, service READMEs and
+   operations belong to the later implementation commit, together with code.
+
+   | Required proposed test and location | Negative cases and mutation that must make it fail |
+   |---|---|
+   | `Policy_provenance_must_match_the_activated_bundle` (`bank` `InteropTests.cs`, real pinned OPA integration) | Different/missing revision, extra bundle, missing version, absent result; remove each response validation in turn; load a different valid bundle and query during replacement to check response/result pairing |
+   | `Policy_inventory_covers_code_and_data` (contract tools) | Change Rego, config, add an unlisted module/data file; omit each inventory/manifest validation in turn |
+   | `Decision_input_canonical_bytes_are_the_sent_bytes` (`bank` infrastructure tests and shared vectors) | Nested ordering, Unicode, optional omission, booleans, array order, integer boundaries, duplicate keys and invalid values; bypass canonicalization/validation or hash a reconstructed input |
+   | `Submit_saves_only_the_winning_acceptance_decision` (`bank` service and Postgres integration) | Dry-run then changed policy, mandate change, period race, duplicate key race, commit failure and restart; bypass transaction coupling or overwrite on replay |
+   | The two invariant tests in point 5 | Vary supplied/missing metadata; inject it into OPA input, scope mapping, ceiling or payee selection one at a time |
+   | `test_extraction_claim_survives_restart` (`orchestrator` delegation/workflow tests) | Change model/prompt config after checkpoint; bypass persisted metadata, source it from model output, or silently fill missing metadata |
+   | `test_decision_evidence_missing` and `test_decision_evidence_mismatch` (`tools/mandate-verify`) | Delete every required member/claim and alter each scalar, input, result, inventory and extraction value; independently bypass presence, digest, input hash, inventory hash, identity, accepting-result and downgrade checks |
+   | `Receipt_preserves_decision_digest_through_resolution` (`bank` settlement/evidence tests) | Interim/final/operator receipts, tampered export, legacy rows, round trip and partial/null database records; drop digest propagation or the all-or-none constraint |
+
+   Every mutation requires a passing baseline, one removed rule, a named failing test, restoration
+   and a passing baseline. Shared full-JCS vectors must agree between bank and offline verifier;
+   this does not change delegation verification rules or their three-way differential contract.
+   Keep existing v1/v2 fixture tests unchanged. Extend new-payment receipt/export expectations
+   only where version 3 and the digest are now required; enumerate each changed existing test and
+   its reason in the implementation commit and PR. Run relevant suites, `make test`, `make lint`
+   and deployment rendering then; this documentation proposal does not claim they passed.
+
+**Trade-offs and rejected options.** Full input retention permits recomputation but keeps personal
+financial data longer and enlarges exports. A digest without the input was rejected because it
+cannot reproduce a decision. Storing only the dry-run answer was rejected because approval,
+time and spend can change before submit. An independently logged extraction claim would improve
+chronology at cross-service cost, while proving no model execution. Policy bundles add build and
+deployment work, and mismatches cause an outage by design (invariant 3). Reject accepting a
+mounted-file digest or unchecked revision as proof, and reject treating model metadata as policy
+input. Receipt binding detects later alteration under the bank key's trust assumptions; a
+compromised bank/OPA or receipt signer can lie. Policy reconstruction does not prove the external
+bank's ledger or what the user actually read. D35 outcome guarantees remain separate.
+
+**Owner's answers (2026-12-29).** The immutable policy bundle and the strict revision and engine
+pinning are accepted: a mismatch refuses the payment. The full decision input is kept exactly as long
+as the payment and its evidence, with the same operator-only access. No length is set for either
+today: payments are not purged, and receipt keys stay published for at least 400 days. If a purge is
+added later, it must remove both together. Missing extraction metadata, including that of resumed
+legacy runs, is recorded as unavailable and does not block the payment.
+
+**Before task 2 starts.** Check the verification and deployment details on the integration commit that
+contains D35. The OPA and RFC sources above were read on 2026-12-29; OPA 1.10.1 behavior still needs
+the integration tests listed here.
+
+## Audit log monitor (D37)
+
+*D37 (owner 2026-12-29). A scheduled job keeps the trust authority's signed tree heads and checks that
+each new one extends the last.*
+
+**Problem.** D26 lets anyone holding an older signed tree head detect a rewritten log, but nothing kept
+those heads. A rewrite would have gone unnoticed.
+
+**Decision.**
+
+1. *One small program, the same check.* `tools/audit-monitor` fetches the current head and the
+   consistency proof, and calls the code behind `mandate_verify.py consistency`. It runs every 10
+   minutes as a CronJob. The stored head moves only after a successful check, so a failure repeats
+   until someone investigates.
+2. *Its own identity, confined by the trust authority.* Every allowed mTLS caller can read audit
+   entries, which name users and runs. The monitor (`MONITOR_IDS`) may call the checkpoint and
+   consistency routes only; every other route, including any added later, answers
+   `monitor_read_only`. Start-up refuses a monitor that is also an issuer, an operator or has scopes.
+   It is not the operator identity, which can use the kill switch.
+3. *Pinned keys.* The keys that sign tree heads come from a ConfigMap that an operator fills. Fetching
+   them from the trust authority would let a compromised one vouch for itself.
+4. *Nothing resets it quietly.* `init` stores the first head once, is started by hand, and refuses if
+   any head was ever stored. A missing head fails the check. The stored head must also agree with the
+   end of `heads.log`, which keeps the head at every accepted size, so putting back an older head alone
+   cannot hide a rewrite. The one accepted difference is a head exactly one entry behind, which a crash
+   between the two writes leaves; the newer entry is then used.
+5. *Two alerts.* A check job that ended as failed (a good retry does not count as a failure), and no
+   successful check for an hour, which fires after about 70 minutes. The second covers a monitor that
+   was stopped, never initialised or cannot reach the trust authority. Exit 1 (tampering suspected) is
+   not retried; exit 2 (nothing could be checked) is.
+
+**Rejected.** Running the check inside the trust authority (it would be checking itself). Using the
+operator identity (far more power than reading). Resetting to the current head when the stored one is
+missing (that is what an attacker would want).
+
+**Limits.** The monitor checks that the signed tree heads it is shown extend the ones it kept. It says
+nothing about entries before the first stored head, or about entries that were never logged. It does not
+recompute the stored entries, cannot tell an idle log from one that stopped recording, and cannot see a
+different log shown only to others. A rewrite and its repair between two runs go unseen. Putting back
+both state files together also goes unseen, unless someone compares them with a head kept elsewhere. It runs in the same cluster: someone who controls the cluster can change
+the pinned keys, the stored head and the alerts together. An outside witness
+that compares heads would add an independent check; RFC 3161 timestamps would prove when a head existed,
+not that everyone saw the same log. Both stay in task 7.
+
+**Cluster trial (2026-12-30).** Run in a throwaway k3s v1.33.6 with SPIRE, the CSI driver, enforced
+NetworkPolicies and restricted pod security, from the manifests in `deploy/k8s/base`. `init`, an unchanged log and a
+grown log passed. After the stored tree was rewritten in the database, the job failed once, without a retry, with
+`tampering_suspected`, and the next check failed again. Different from production: a stand-in for Keycloak that
+serves one key, Postgres and NATS without TLS (`TRUST_ENV=dev`), one node, locally built images, and no Prometheus,
+so the alerts were not exercised there. The trial found that no policy let the operator Job send anything, which cut
+off the kill switch, reconciliation and evidence export in a cluster; `test_network_policies.py` now compares both sides.
+
+## Verdicts per dispute question (D38)
+
+*D38 (owner 2026-12-29). mandate-verify answers stated questions with settled, contradicted or cannot be
+determined, beside its named checks.*
+
+**Problem.** The named checks say whether the evidence is sound. They do not say which question of a
+dispute it answers. A reader can take "evidence bundle verifies" for "the money moved", and can take a
+failed check for "the user did not approve".
+
+**Decision.** `tools/mandate-verify/verdicts.py` answers nine questions about a bundle (ten since D40), and one about two tree
+heads in the consistency command. Each answer names the exact claim, its source and its limits. The
+questions and their rules are in [contracts/evidence.md](../contracts/evidence.md).
+
+1. *Settled means that the evidence proves the stated claim.* It does not mean that the external bank's
+   ledger agrees.
+2. *Only signed statements contradict.* Missing, altered or unverifiable evidence gives cannot be
+   determined, and the check still fails. An unrecognized signed approval decision is not an express
+   rejection; it leaves the approval question undetermined. A signed rejection also needs the
+   binding and a non-reversed time interval before it can contradict approval at acceptance.
+3. *Exit codes do not change.* 0 means that every check passed, whatever the answers are. A bundle that
+   failed before still fails, with the same failures.
+4. *Two questions are always shown and never answered:* whether the money moved at the bank, and whether
+   the user understood the prompt. No evidence in the bundle can settle them.
+5. *Not revoked* means not revoked in the authenticated log segment supplied, at `accepted_at`.
+6. *No policy replay,* and no claim about which model ran. The model and prompt are shown as the
+   orchestrator's claim.
+7. *One bundle at a time.* Two different final receipts for one payment give cannot be determined, never
+   the later one. Comparing bundles is out of scope.
+
+The answers come from facts recorded where a check succeeded, not from the printed text or the failure
+names. A question is settled only when every fact it needs is present, signed and bound to this payment.
+Malformed amount and audit timestamps produce named failed checks and undetermined dependent answers,
+not a traceback without an answer.
+
+**Two rules that are stricter than the checks.**
+- The caller's SPIFFE ID in the bundle is the bank's unsigned record. A mismatch with the certificate fails
+  the check, but it does not contradict the delegation: nobody signed the other value.
+- The log answers need a segment that reaches past acceptance: a last entry later than `accepted_at`, or a
+  tree head signed at or after it. The checks allow 30 s for clocks, and inside that allowance the bundle
+  verifies while the revocation and issuance questions stay undetermined. (Changed 2026-12-30: a head signed
+  earlier than that used to pass the checks too; it now fails `audit_segment_short`, because a revocation
+  logged between the head and acceptance could be missing. The trust authority signs a new head for every
+  export, so a normal export is not affected.)
+
+**Rejected.** Mapping failure names to verdicts: `certificate_invalid` covers both an unreadable chain and a
+genuine certificate that forbids the payment. Failing the exit code on a contradicted answer: a genuine
+receipt for a rejected payment is valid evidence. Hiding the two unanswerable questions: they prevent the
+most likely misreading.
+
+## MCP server (D39)
+
+*D39 (owner 2026-12-30). Other agents may ask about a user's payments over MCP, through a separate service that cannot
+pay. Paying over MCP stays out of scope until a separate review.*
+
+**Problem.** Another agent that the user trusts cannot ask "was this bill paid?" without a custom integration. An agent
+that cannot ask may pay the bill a second time.
+
+**Source.** [MCP specification 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization),
+read on 2026-12-30. A server must publish protected resource metadata (RFC 9728), accept only tokens issued for it, never pass
+a client's token on, and check `Origin`. The protocol is stateless.
+
+**Decision.**
+
+1. *A fifth service*, `services/mcp-py`, with its own SPIFFE identity. Not a route on the orchestrator, which holds refresh
+   tokens and can pay.
+2. *Two tools*, `payment_status` and `list_recent_payments`. They return status and its meaning, amount, currency, payee name and
+   times. No account number, receipt, reason or reference text: the reference comes from an email and could carry
+   instructions to the calling agent.
+3. *An unfinished payment and an outage both say "do not pay again"* (ADR D35). An outage is never "no such payment".
+4. *Two scopes.* A client gets `payments:status`, which is good at this server only. The server exchanges it for
+   `payments:read`, which only its own client holds. One scope for both would have given clients tokens for the bank agent.
+5. *Two routes at the bank agent*, under `/v1/payment-status`, for the identities in `Bank:StatusReaderIds` (none by default)
+   with that client and scope. A status reader is refused on every other route before its token is read, so a stolen agent
+   token does not help it. Start-up refuses a reader that is also an agent or an operator.
+6. *The user is the token's `sub`.* No tool takes a user id.
+7. *Clients are registered by hand* in Keycloak and in `MANDATE_MCP_ALLOWED_CLIENTS`. The user consents at sign-in.
+8. *The protocol is hand-written* (`protocol.py`): three methods, one message per request. Only version 2026-07-28 is served.
+
+**Rejected.** Giving the server the orchestrator's identity or `payments:initiate`. A run certificate: it is not a run, and
+certificates carry authority to act. Dynamic client registration.
+
+**Limits.** A client the user has authorised sees that user's payments while its token lives (five minutes, renewed while the
+session lasts). The kill switch does not stop reading; disabling the user or the client in Keycloak does. The payee name is the
+registry's text and reaches the calling model. There is no rate limit of its own. Tried with the journey's own client, not
+with a published MCP client.
+
+## The external bank's signed answer (D40)
+
+*D40 (owner 2026-12-30). When the external bank signs its answer about a payment, the bank agent verifies it, keeps
+it and exports it, and mandate-verify checks it against keys that do not come from Mandate.*
+
+**Problem.** The outcome in a receipt was the bank agent's word alone. The hostile-custodian demo showed that
+whoever holds the receipt key can sign `failed` for a payment that was made.
+
+**Source.** UK Open Banking Read/Write API v3.1.11, domestic VRPs: the POST is "Signed Request Signed Response", the
+status query "Signed Response". A client *should* verify the signature; the specification does not say what to do when
+it fails. Public pages, read on 2026-12-30. Not tried against a real bank.
+
+**Decision.**
+
+1. *Pinned keys.* `Bank:VrpResponseJwksFile` and `Bank:VrpResponseIssuer` hold the bank's response keys and issuer, put
+   there by an operator. Nothing is fetched from an address in a response. Unusable keys stop start-up.
+2. *A wrong signature is no answer.* So is a genuine answer about another payment, or one whose consent, amount, currency
+   or payee account differs from what was instructed, after a send and on every status query. After a send the outcome is then unknown
+   (ADR D35), never settled, rejected or "not processed".
+3. *No signature:* the answer is used as before, but is no evidence. `Bank:VrpRequireSignedResponses=true` makes it no
+   answer. A 4xx refusal without a signature is still accepted then, because it describes no payment.
+4. *The final answer is stored with its signature, byte for byte,* and exported in evidence version 4. C2SP checkpoints,
+   for which version 4 was reserved, take the next number.
+5. *A new question, `bank_confirmed_paid`.* `bank_ledger_paid` stays unanswerable: a signed statement is not the ledger. A
+   receipt that differs from the bank's signed status fails the check, and this question still gives the bank's
+   statement: it exists to contradict a lying receipt, so it cannot depend on that receipt's status.
+
+**Cost.** A version 4 bundle holds account numbers. It can be exported by an operator only (ADR D27).
+
+**Limits.** The keeper can leave the answer out; the question then stays open. The bundle does not hold the
+registry's account for a payee id: the check compares the masked account that the user approved, so without an approval
+it only shows which account the bank says it paid. Whoever pins the wrong keys believes the wrong bank. If a bank
+changes its keys before the file is updated, payments become unresolved, not failed.
+
+A bank that rewrites the account number or its scheme in its answer leaves its payments unresolved; try its sandbox first.
+A legacy payment without a saved creditor snapshot cannot prove which account was sent. A status poll does not borrow
+today's registry account to fill that gap; its signed answer stays unusable until operator reconciliation.
+A repeated genuine answer about the same payment is accepted: the signature time is not compared with a clock.
+An unsigned answer is used without comparing its terms, as before.
+
+**Rejected.** Binding the answer into the receipt: it would expose a dropped answer only when the attacker lacks the
+receipt key, and it changes the receipt contract. Reading keys from the bank's site at run time: an address in a response,
+or a changed page, would then decide what is believed.
+
+**Not done.** RFC 3161 timestamps on tree heads, the other half of the design
+([drafts/external-evidence.md](drafts/external-evidence.md)): the owner has to choose a timestamp authority.

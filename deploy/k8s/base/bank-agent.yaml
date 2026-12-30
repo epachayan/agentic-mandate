@@ -60,8 +60,9 @@ spec:
         - name: opa
           image: openpolicyagent/opa:1.10.1-static
           restartPolicy: Always
+          workingDir: /policy
           args: ["run", "--server", "--addr=127.0.0.1:8181", "--diagnostic-addr=127.0.0.1:8282",
-                 "--set=decision_logs.console=true", "/policy/payments.rego", "/policy/mandate_config.json"]
+                 "--set=decision_logs.console=true", "--bundle", "mandate"]
           readinessProbe: { httpGet: { path: "/health?bundles", port: 8282, host: 127.0.0.1 }, periodSeconds: 5 }
           resources:
             requests: { cpu: 50m, memory: 64Mi }
@@ -81,11 +82,13 @@ spec:
             - { name: Bank__VrpTransportCertFile, value: /secrets/obwac/cert.pem }
             - { name: Bank__VrpTransportKeyFile, value: /secrets/obwac/key.pem }
             - { name: Bank__OpaUrl, value: "http://127.0.0.1:8181/" }
+            - { name: Bank__PolicyInventoryFile, value: /policy/inventory.json }
             - { name: Bank__NatsCredsFile, value: /secrets/nats/bank-agent.creds }  # ADR D33
             - { name: DELEGATION_TRUST_BUNDLE_FILE, value: /secrets/delegation/bundle.pem }
             - { name: DELEGATION_REVOCATION_URL, value: "https://trust-authority.mandate.svc:8443/v1/revocations" }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4317" }
           envFrom:
+            - configMapRef: { name: payment-policy-pins }
             - configMapRef: { name: bank-agent-config }
             - secretRef: { name: bank-agent-db }
           readinessProbe: { httpGet: { path: /readyz, port: health }, periodSeconds: 5 }
@@ -98,6 +101,7 @@ spec:
             - { name: svid, mountPath: /run/spiffe, readOnly: true }
             - { name: secrets, mountPath: /secrets, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+            - { name: policy, mountPath: /policy, readOnly: true }
       volumes:
         - { name: spire-agent-socket, csi: { driver: csi.spiffe.io, readOnly: true } }
         - { name: svid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }

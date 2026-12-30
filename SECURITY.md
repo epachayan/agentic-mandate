@@ -9,7 +9,7 @@ GitHub's [private vulnerability reporting](../../security/advisories/new) for th
 
 Include what you can of:
 
-- the affected service (`gateway-go`, `orchestrator-py`, `bank-agent-cs`, policy, deploy) and commit;
+- the affected service (`gateway-go`, `orchestrator-py`, `bank-agent-cs`, `trust-go`, `mcp-py`, policy, deploy) and commit;
 - steps to reproduce or a proof of concept;
 - the impact you expect (for example, an unapproved payment, a payee substitution, token misuse).
 

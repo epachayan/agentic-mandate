@@ -1,0 +1,86 @@
+# MCP server (services/mcp-py, ADR D39): other agents ask about a user's payments. It holds one secret, the key it
+# authenticates to Keycloak with, and its identity may call the bank agent's payment status routes only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-server
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-server
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: mcp-server }
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mcp-server }
+    spec:
+      serviceAccountName: mcp-server
+      terminationGracePeriodSeconds: 30
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: spiffe-helper
+          image: ghcr.io/spiffe/spiffe-helper:0.10.0
+          args: ["-config", "/etc/spiffe-helper/helper.conf"]
+          restartPolicy: Always
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: spire-agent-socket, mountPath: /spiffe-workload-api, readOnly: true }
+            - { name: svid, mountPath: /run/spiffe }
+            - { name: helper-config, mountPath: /etc/spiffe-helper, readOnly: true }
+      containers:
+        - name: mcp-server
+          image: ghcr.io/epachayan/mandate-mcp:latest
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: MANDATE_MCP_CLIENT_KEY_PEM_FILE, value: /secrets/client/key.pem }
+          envFrom: [{ configMapRef: { name: mcp-server-config } }]
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10, failureThreshold: 6 }
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: svid, mountPath: /run/spiffe, readOnly: true }
+            - { name: client-key, mountPath: /secrets/client, readOnly: true }
+      volumes:
+        - { name: spire-agent-socket, csi: { driver: csi.spiffe.io, readOnly: true } }
+        - { name: svid, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: helper-config, configMap: { name: spiffe-helper } }
+        - { name: client-key, secret: { secretName: mcp-server-client-key } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-server
+spec:
+  selector: { app.kubernetes.io/name: mcp-server }
+  ports: [{ name: http, port: 8080, targetPort: http }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mcp-server
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mcp-server }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mcp-server
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [mcp.mandate.example], secretName: mcp-tls }]
+  rules:
+    - host: mcp.mandate.example
+      http:
+        paths:   # health and metrics are not published
+          - { path: /mcp, pathType: Exact, backend: { service: { name: mcp-server, port: { name: http } } } }
+          - { path: /.well-known/oauth-protected-resource, pathType: Prefix, backend: { service: { name: mcp-server, port: { name: http } } } }

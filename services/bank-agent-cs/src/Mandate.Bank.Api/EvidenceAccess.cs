@@ -2,15 +2,16 @@ using System.Security.Claims;
 
 namespace Mandate.Bank.Api;
 
-/// <summary>Who may export dispute evidence (ADR D27): only an operator. The mTLS peer must be an
+/// <summary>Who may export dispute evidence (ADR D27) or reconcile a payment (ADR D35): only an operator. The mTLS peer must be an
 /// operator SPIFFE ID, the token's client an operator client, and the token must carry
-/// <c>evidence:read</c>. The run's own workload (the orchestrator) is refused.</summary>
+/// the scope of the call (<c>evidence:read</c> by default). The run's own workload (the orchestrator) is refused.</summary>
 public static class EvidenceAccess
 {
     public const string Scope = "evidence:read";
 
     /// <summary>Null when allowed, otherwise the reason it is refused.</summary>
-    public static string? Refusal(string? peer, ClaimsPrincipal user, IReadOnlyCollection<string> operatorIds, IReadOnlyCollection<string> operatorAgents)
+    public static string? Refusal(string? peer, ClaimsPrincipal user, IReadOnlyCollection<string> operatorIds, IReadOnlyCollection<string> operatorAgents,
+        string scope = Scope)
     {
         if (peer is null || !operatorIds.Contains(peer, StringComparer.Ordinal))
         {
@@ -21,9 +22,9 @@ public static class EvidenceAccess
         {
             return "the token was not issued to an operator client";
         }
-        if (!(user.FindFirst("scope")?.Value ?? "").Split(' ').Contains(Scope, StringComparer.Ordinal))
+        if (!(user.FindFirst("scope")?.Value ?? "").Split(' ').Contains(scope, StringComparer.Ordinal))
         {
-            return "the token lacks " + Scope;
+            return "the token lacks " + scope;
         }
         return null;
     }

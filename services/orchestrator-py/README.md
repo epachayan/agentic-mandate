@@ -23,8 +23,8 @@ see the repository README and `docs/` for the full system setup and integration 
 | `graph/delegation.py` | run and payment agent certificates, renewal, revocation (contracts/delegation.md) |
 | `graph/rules.py` | deterministic rules: amounts printed as money, currency from the amount text, payee matching, sender domain (only under the public suffixes in `MANDATE_AUTOPAY_SENDER_SUFFIXES`, ADR D34), references, the fixed delegation scope table |
 | `events/` | JetStream consumers and the event dispatcher (start or resume a run) |
-| `clients/` | `ServiceClient` (SPIFFE mTLS, retries) and the typed `Gateway`, `Bank` and `TrustAuthority` clients |
+| `clients/` | `ServiceClient` (SPIFFE mTLS, retries; `SvidFiles` loads a renewed certificate without a restart and retires the old connection pool after in-flight calls finish) and the typed `Gateway`, `Bank` and `TrustAuthority` clients |
 | `security/` | token exchange, account linking, the credential keyring |
-| `llm.py` | the `Brain` protocol and its LangChain + Anthropic implementation (extraction only; it never decides) |
+| `llm.py` | the `Brain` protocol and its LangChain + Anthropic implementation (extraction only; it never decides); `prompt_descriptor.json` is the archived prompt it hashes: after a deliberate prompt change run `python -m tests.write_prompt_descriptor` (ADR D36) |
 
 Checks: `ruff check .` and `mypy` (both run in CI) and `pytest -q`.

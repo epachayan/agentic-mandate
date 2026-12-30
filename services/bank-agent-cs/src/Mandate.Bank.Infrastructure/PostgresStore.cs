@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Mandate.Bank.Application;
@@ -96,6 +97,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             return new CreateOutcome(CreateStatus.MandateUnavailable, null);
         }
         var periodLimitMinor = mandateReader.GetInt64(3);
+        var locked = new PolicyMandate(mandateReader.GetString(0), mandateReader.GetString(1), mandateReader.GetInt64(2),
+            periodLimitMinor, 0, mandateReader.IsDBNull(4) ? null : mandateReader.GetFieldValue<DateTimeOffset>(4)
+                .UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
         await mandateReader.DisposeAsync();
         var spent = await SpentAsync(conn, tx, p.Subject, p.Intent.MandateId, req.PeriodStart, ct);
         if (spent + p.Intent.AmountMinor > periodLimitMinor)
@@ -103,6 +107,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             await tx.RollbackAsync(ct);
             return new CreateOutcome(CreateStatus.PeriodLimitExceeded, null);
         }
+        p = DecisionEvidence.Accept(p, locked with { PeriodSpentMinor = spent }) with { AcceptanceDecision = null, ExtractionClaimJson = null };
 
         try
         {
@@ -124,9 +129,10 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
             INSERT INTO payments (id, subject, client_reference, intent, intent_hash, amount_minor, currency, mandate_id, payee_id,
                 end_to_end_id, approval_jti, status, attempts, next_attempt_at, created_at, updated_at, version,
                 delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion,
-                creditor_scheme, creditor_identification, creditor_name, initiation)
+                creditor_scheme, creditor_identification, creditor_name, initiation,
+                decision_evidence_version, decision_evidence_hash, decision_evidence_json)
             VALUES (@id, @s, @cr, @intent, @ih, @amt, @cur, @m, @payee, @e2e, @jti, @st, 0, @next, @now, @now, 0, @ds, @ps, @dh, @dp, @aa,
-                @cs, @ci, @cn, @initiation)
+                @cs, @ci, @cn, @initiation, @dev, @deh, @dej)
             """, conn, tx);
         cmd.Parameters.AddWithValue("ds", (object?)p.DelegationSerial ?? DBNull.Value);
         cmd.Parameters.AddWithValue("ps", (object?)p.ParentSerial ?? DBNull.Value);
@@ -137,6 +143,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         cmd.Parameters.AddWithValue("ci", (object?)p.Creditor?.Identification ?? DBNull.Value);
         cmd.Parameters.AddWithValue("cn", (object?)p.Creditor?.Name ?? DBNull.Value);
         cmd.Parameters.AddWithValue("initiation", (object?)p.InitiationJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("dev", (object?)p.DecisionEvidenceVersion ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("deh", (object?)p.DecisionEvidenceHash ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("dej", (object?)p.DecisionEvidenceJson ?? DBNull.Value);
         cmd.Parameters.AddWithValue("id", p.Id);
         cmd.Parameters.AddWithValue("s", p.Subject);
         cmd.Parameters.AddWithValue("cr", p.ClientReference);
@@ -157,7 +166,8 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     private const string PaymentColumns =
         "id, subject, client_reference, intent, intent_hash, end_to_end_id, approval_jti, status, bank_payment_id, reason, attempts, next_attempt_at, created_at, updated_at, receipt, version, " +
         "delegation_serial, parent_serial, delegation_header, delegation_peer, approval_assertion, " +
-        "creditor_scheme, creditor_identification, creditor_name, initiation";
+        "creditor_scheme, creditor_identification, creditor_name, initiation, first_sent_at, resolved_by, bank_reference, resolution_key, " +
+        "decision_evidence_version, decision_evidence_hash, decision_evidence_json, bank_response_body, bank_response_signature";
 
     private static Payment ReadPayment(NpgsqlDataReader r) => new()
     {
@@ -184,6 +194,14 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         ApprovalAssertion = r.IsDBNull(20) ? null : r.GetString(20),
         Creditor = r.IsDBNull(21) || r.IsDBNull(22) || r.IsDBNull(23) ? null : new CreditorSnapshot(r.GetString(21), r.GetString(22), r.GetString(23)),
         InitiationJson = r.IsDBNull(24) ? null : r.GetString(24),
+        FirstSentAt = r.IsDBNull(25) ? null : r.GetFieldValue<DateTimeOffset>(25),
+        ResolvedBy = r.IsDBNull(26) ? null : r.GetString(26),
+        BankReference = r.IsDBNull(27) ? null : r.GetString(27),
+        ResolutionKey = r.IsDBNull(28) ? null : r.GetString(28),
+        DecisionEvidenceVersion = r.IsDBNull(29) ? null : r.GetInt32(29),
+        DecisionEvidenceHash = r.IsDBNull(30) ? null : r.GetString(30),
+        DecisionEvidenceJson = r.IsDBNull(31) ? null : r.GetString(31),
+        BankResponse = r.IsDBNull(32) ? null : new SignedBankResponse(r.GetString(32), r.GetString(33)),
     };
 
     public async Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)
@@ -193,6 +211,20 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         cmd.Parameters.AddWithValue("id", paymentId);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         return await r.ReadAsync(ct) ? ReadPayment(r) : null;
+    }
+
+    public async Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct)
+    {
+        await using var cmd = db.CreateCommand($"SELECT {PaymentColumns} FROM payments WHERE subject = @s ORDER BY created_at DESC, id LIMIT @n");
+        cmd.Parameters.AddWithValue("s", subject);
+        cmd.Parameters.AddWithValue("n", limit);
+        var list = new List<Payment>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(ReadPayment(r));
+        }
+        return list;
     }
 
     public async Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct)
@@ -205,7 +237,7 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     {
         await using var cmd = new NpgsqlCommand("""
             SELECT COALESCE(SUM(amount_minor), 0) FROM payments
-            WHERE subject = @s AND mandate_id = @m AND created_at >= @since AND status IN ('accepted', 'submitted', 'settled')
+            WHERE subject = @s AND mandate_id = @m AND created_at >= @since AND status IN ('accepted', 'submitted', 'unresolved', 'settled')
             """, conn, tx);
         cmd.Parameters.AddWithValue("s", subject);
         cmd.Parameters.AddWithValue("m", mandateId);
@@ -225,7 +257,9 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
     {
         await using var cmd = db.CreateCommand($"""
             UPDATE payments SET next_attempt_at = @until, version = version + 1
-            WHERE id IN (SELECT id FROM payments WHERE status IN ('accepted', 'submitted') AND next_attempt_at <= @now
+            WHERE id IN (SELECT id FROM payments
+                         WHERE (status IN ('accepted', 'submitted') OR (status = 'unresolved' AND bank_payment_id IS NOT NULL))
+                           AND next_attempt_at <= @now
                          ORDER BY next_attempt_at LIMIT @n FOR UPDATE SKIP LOCKED)
             RETURNING {PaymentColumns}
             """);
@@ -247,10 +281,14 @@ public sealed class PostgresStore(NpgsqlDataSource db) : IPaymentStore, IRegistr
         await using var tx = await conn.BeginTransactionAsync(ct);
         var rows = await Exec(conn, tx, """
             UPDATE payments SET status = @st, bank_payment_id = @bid, reason = @reason, attempts = @att, next_attempt_at = @next,
-                updated_at = @upd, receipt = @receipt, version = version + 1
+                updated_at = @upd, receipt = @receipt, first_sent_at = @sent, resolved_by = @by, bank_reference = @ref,
+                resolution_key = @rkey, bank_response_body = @brb, bank_response_signature = @brs, version = version + 1
             WHERE id = @id AND version = @ver
             """, ct, ("st", p.Status.Wire()), ("bid", (object?)p.BankPaymentId ?? DBNull.Value), ("reason", (object?)p.Reason ?? DBNull.Value),
             ("att", p.Attempts), ("next", p.NextAttemptAt), ("upd", p.UpdatedAt), ("receipt", (object?)p.Receipt ?? DBNull.Value),
+            ("sent", (object?)p.FirstSentAt ?? DBNull.Value), ("by", (object?)p.ResolvedBy ?? DBNull.Value),
+            ("ref", (object?)p.BankReference ?? DBNull.Value), ("rkey", (object?)p.ResolutionKey ?? DBNull.Value),
+            ("brb", (object?)p.BankResponse?.Body ?? DBNull.Value), ("brs", (object?)p.BankResponse?.Signature ?? DBNull.Value),
             ("id", p.Id), ("ver", expectedVersion));
         if (rows == 0)
         {

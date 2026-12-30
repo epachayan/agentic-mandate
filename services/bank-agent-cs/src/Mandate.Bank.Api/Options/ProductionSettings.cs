@@ -49,6 +49,19 @@ public static class ProductionSettings
         {
             errors.Add($"Bank:SvidMode must be files or insecure-dev, not '{opts.SvidMode}'");
         }
+        if (string.IsNullOrWhiteSpace(opts.VrpResponseJwksFile) != string.IsNullOrWhiteSpace(opts.VrpResponseIssuer))
+        {
+            errors.Add("Bank:VrpResponseJwksFile and Bank:VrpResponseIssuer must be set together");
+        }
+        if (opts.VrpRequireSignedResponses && string.IsNullOrWhiteSpace(opts.VrpResponseJwksFile))
+        {
+            errors.Add("Bank:VrpRequireSignedResponses needs Bank:VrpResponseJwksFile");
+        }
+        if (opts.StatusReaderIds.Intersect([.. opts.AllowedCallerIds, .. opts.EvidenceOperatorIds], StringComparer.Ordinal).Any() ||
+            opts.StatusReaderAgents.Intersect([.. opts.AllowedAgents, .. opts.EvidenceAgents], StringComparer.Ordinal).Any())
+        {
+            errors.Add("Bank:StatusReaderIds and Bank:StatusReaderAgents may not name an agent or an operator (ADR D39)");
+        }
         if (!IsStrict(environmentName))
         {
             return errors;
@@ -68,6 +81,9 @@ public static class ProductionSettings
         Postgres(errors, connectionString, where);
         Nats(errors, opts, where);
         Settlement(errors, opts, where);
+        if (string.IsNullOrWhiteSpace(opts.ExpectedPolicyHash) || opts.ExpectedOpaVersion != "1.10.1" ||
+            string.IsNullOrWhiteSpace(opts.PolicyInventoryFile))
+            errors.Add($"Bank:ExpectedPolicyHash, ExpectedOpaVersion=1.10.1 and PolicyInventoryFile are required in {where}");
         return errors;
     }
 

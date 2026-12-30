@@ -5,7 +5,7 @@
 # Expects these already running (CI starts them as service containers; see docs/testing.md):
 #   Postgres  PG_URL (default postgres://postgres@127.0.0.1:55432)
 #   NATS -js  nats://127.0.0.1:54222
-#   OPA       http://127.0.0.1:58181 loaded with policy/
+#   OPA       http://127.0.0.1:58181 loaded with policy/release/mandate
 #   Keycloak  http://127.0.0.1:58080, admin/admin
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -30,13 +30,21 @@ openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -top
 openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$W/keys/receipt.pem"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/keys/obseal.pem" 2>/dev/null
 openssl pkey -in "$W/keys/obseal.pem" -pubout -out "$W/keys/obseal.pub.pem"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/keys/aspsp.pem" 2>/dev/null
+"$PY" - "$W/keys/aspsp.pem" > "$W/keys/aspsp-jwks.json" <<'PYTHON'
+import json, sys, jwt
+from cryptography.hazmat.primitives import serialization
+key = serialization.load_pem_private_key(open(sys.argv[1], "rb").read(), None).public_key()
+print(json.dumps({"keys": [{**jwt.algorithms.RSAAlgorithm.to_jwk(key, as_dict=True), "use": "sig", "kid": "aspsp-1", "key_ops": ["verify"]}]}))
+PYTHON
 KEK=$(head -c 32 /dev/urandom | base64)
 TICKET_KEY=$(head -c 32 /dev/urandom | base64)
 
 echo "==> realm"
 KC_URL=http://127.0.0.1:58080 KC_ADMIN=admin KC_ADMIN_PASSWORD=admin "$PY" "$ROOT/deploy/keycloak/configure.py" \
   --redirect-uri http://127.0.0.1:58090/link/callback --agent-secret e2e-secret \
-  --dev-user "nitin:Passw0rd!:+919800000001:nitin@example.com" --operator-secret e2e-operator-secret >/dev/null
+  --dev-user "nitin:Passw0rd!:+919800000001:nitin@example.com" --operator-secret e2e-operator-secret \
+  --mcp-secret e2e-mcp-secret --mcp-client e2e-mcp-client=http://127.0.0.1:58099/callback >/dev/null
 # e2e only: a probe client the journey uses to act as a compromised orchestrator (tests/e2e/kc_probe.py).
 KC_URL=http://127.0.0.1:58080 KC_ADMIN=admin KC_ADMIN_PASSWORD=admin "$PY" "$ROOT/tests/e2e/kc_probe.py" >/dev/null
 SUB=$(curl -s -X POST http://127.0.0.1:58080/realms/master/protocol/openid-connect/token -d grant_type=password -d client_id=admin-cli -d username=admin -d password=admin \
@@ -56,7 +64,7 @@ async def m():
 asyncio.run(m())"
 
 echo "==> outside world (fakes)"
-"$PY" "$ROOT/tests/e2e/world.py" "$W/keys/obseal.pub.pem" > "$W/logs/world.log" 2>&1 &
+"$PY" "$ROOT/tests/e2e/world.py" "$W/keys/obseal.pub.pem" "$W/keys/aspsp.pem" > "$W/logs/world.log" 2>&1 &
 echo $! > "$W/pids"
 
 KC=http://127.0.0.1:58080/realms/mandate
@@ -68,8 +76,8 @@ TRUST_ENV_VARS=(TRUST_ENV=dev HEALTH_ADDR=127.0.0.1:$TRUST_HEALTH_PORT INTERNAL_
   OIDC_ISSUER=$KC OIDC_JWKS_URL=$KC/protocol/openid-connect/certs ALLOWED_AGENTS=mandate-agent,mandate-operator
   SVID_MODE=files SVID_CERT_FILE=$W/pki/trust-authority/svid.pem SVID_KEY_FILE=$W/pki/trust-authority/svid_key.pem
   SVID_BUNDLE_FILE=$W/pki/trust-authority/bundle.pem
-  ALLOWED_CALLERS=$ORCH_ID,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator
-  ISSUER_IDS=$ORCH_ID OPERATOR_IDS=spiffe://mandate.internal/ns/mandate/sa/trust-operator
+  ALLOWED_CALLERS=$ORCH_ID,spiffe://mandate.internal/ns/mandate/sa/bank-agent,spiffe://mandate.internal/ns/mandate/sa/gateway,spiffe://mandate.internal/ns/mandate/sa/trust-operator,spiffe://mandate.internal/ns/mandate/sa/audit-monitor
+  ISSUER_IDS=$ORCH_ID OPERATOR_IDS=spiffe://mandate.internal/ns/mandate/sa/trust-operator MONITOR_IDS=spiffe://mandate.internal/ns/mandate/sa/audit-monitor
   "WORKLOAD_SCOPES=$ORCH_ID=approvals:request mail:read notify:send payees:read payments:initiate"
   INTERMEDIATE_CERT_FILE=$TD/intermediate.pem INTERMEDIATE_KEY_FILE=$TD/intermediate_key.pem
   TRUST_BUNDLE_FILE=$TD/bundle.pem SIGNING_KEY_FILE=$TD/signing_key.pem)
@@ -110,9 +118,13 @@ BANK_ENV=(ASPNETCORE_ENVIRONMENT=Development ConnectionStrings__Bank="Host=127.0
   Bank__SvidMode=files Bank__SvidCertFile=$W/pki/bank-agent/svid.pem Bank__SvidKeyFile=$W/pki/bank-agent/svid_key.pem Bank__SvidBundleFile=$W/pki/bank-agent/bundle.pem
   Bank__GatewayJwksUrl=https://127.0.0.1:58102/.well-known/jwks.json Bank__ReceiptSigningKeyFile=$W/keys/receipt.pem
   Bank__OpaUrl=http://127.0.0.1:58181/ Bank__NatsUrl=nats://127.0.0.1:54222
+  Bank__ExpectedPolicyHash=$(sed -n 's/^Bank__ExpectedPolicyHash=//p' "$ROOT/policy/release/bank.env")
+  Bank__ExpectedOpaVersion=1.10.1 Bank__PolicyInventoryFile=$ROOT/policy/release/inventory.json
   Bank__VrpApiBase=http://127.0.0.1:59000/aspsp/open-banking/v3.1/pisp/ Bank__VrpTokenEndpoint=http://127.0.0.1:59000/aspsp/as/token
   Bank__VrpClientId=tpp-client Bank__VrpTokenAudience=https://aspsp.example Bank__VrpSigningKeyFile=$W/keys/obseal.pem
   Bank__VrpSigningKeyId=obseal-1 Bank__VrpJwsIssuer=0015800001041RE/tpp-client
+  Bank__VrpResponseJwksFile=$W/keys/aspsp-jwks.json Bank__VrpResponseIssuer=0015800001041RHAAY Bank__VrpRequireSignedResponses=true
+  Bank__StatusReaderIds__0=spiffe://mandate.internal/ns/mandate/sa/mcp-server
   DELEGATION_MODE=enforce DELEGATION_TRUST_BUNDLE_FILE=$TD/bundle.pem DELEGATION_REVOCATION_URL=$TRUST_URL/v1/revocations)
 env "${BANK_ENV[@]}" dotnet "$BANK_DLL" import-registry "$W/registry.json"
 env "${BANK_ENV[@]}" dotnet "$BANK_DLL" > "$W/logs/bank.log" 2>&1 &
@@ -134,8 +146,17 @@ env MANDATE_ENV=dev MANDATE_HTTP_HOST=127.0.0.1 MANDATE_HTTP_PORT=58090 \
   PYTHONPATH="$ROOT/services/orchestrator-py/src" "$PY" -m mandate_orchestrator serve > "$W/logs/orchestrator.log" 2>&1 &
 echo $! >> "$W/pids"
 
+echo "==> MCP server"
+env MANDATE_MCP_ENV=dev MANDATE_MCP_HTTP_HOST=127.0.0.1 MANDATE_MCP_HTTP_PORT=58095 MANDATE_MCP_RESOURCE_URL=http://127.0.0.1:58095/mcp \
+  MANDATE_MCP_ALLOWED_CLIENTS=e2e-mcp-client MANDATE_MCP_OIDC_ISSUER=$KC MANDATE_MCP_OIDC_TOKEN_ENDPOINT=$KC/protocol/openid-connect/token \
+  MANDATE_MCP_OIDC_JWKS_URL=$KC/protocol/openid-connect/certs MANDATE_MCP_CLIENT_AUTH=client_secret_basic MANDATE_MCP_CLIENT_SECRET=e2e-mcp-secret \
+  MANDATE_MCP_BANK_URL=https://127.0.0.1:58202 MANDATE_MCP_SVID_CERT_FILE=$W/pki/mcp-server/svid.pem \
+  MANDATE_MCP_SVID_KEY_FILE=$W/pki/mcp-server/svid_key.pem MANDATE_MCP_SVID_BUNDLE_FILE=$W/pki/mcp-server/bundle.pem \
+  PYTHONPATH="$ROOT/services/mcp-py/src" "$PY" -m mandate_mcp > "$W/logs/mcp.log" 2>&1 &
+echo $! >> "$W/pids"
+
 echo "==> waiting for readiness"
-for url in http://127.0.0.1:59000/_inspect http://127.0.0.1:$TRUST_HEALTH_PORT/readyz http://127.0.0.1:58101/readyz http://127.0.0.1:58201/readyz http://127.0.0.1:58090/readyz; do
+for url in http://127.0.0.1:59000/_inspect http://127.0.0.1:$TRUST_HEALTH_PORT/readyz http://127.0.0.1:58101/readyz http://127.0.0.1:58201/readyz http://127.0.0.1:58090/readyz http://127.0.0.1:58095/readyz; do
   for i in $(seq 1 60); do curl -sf -o /dev/null "$url" && break; sleep 1; [ "$i" = 60 ] && { echo "not ready: $url"; exit 1; }; done
 done
 echo "==> all services ready"

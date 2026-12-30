@@ -8,6 +8,7 @@ approval. Any OPA error is treated as a hard deny.
 |---|---|
 | `payments.rego` | the policy: `data.mandate.payments` → `{allow, require_approval, reasons[]}` |
 | `payments_test.rego` | 41 tests; CI requires ≥ 95 % coverage |
+| `release/` | the bundle that OPA loads, its inventory and the pins the bank agent checks (ADR D36). After a rule or data change run `python tools/build_policy_bundle.py`; CI runs it with `--check` |
 | `data/mandate_config.json` | operator configuration (allowed agents and currencies, auto-approve limit, period-usage alert ratio) |
 
 ## Test

@@ -16,9 +16,12 @@ updates:
   - package-ecosystem: pip
     directory: /services/orchestrator-py
     schedule: { interval: weekly }
+  - package-ecosystem: pip
+    directory: /services/mcp-py
+    schedule: { interval: weekly }
   - package-ecosystem: nuget
     directory: /services/bank-agent-cs
     schedule: { interval: weekly }
   - package-ecosystem: docker
-    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs, /services/trust-go, /tests/e2e]
+    directories: [/services/gateway-go, /services/orchestrator-py, /services/bank-agent-cs, /services/trust-go, /services/mcp-py, /tools/audit-monitor, /tests/e2e]
     schedule: { interval: weekly }

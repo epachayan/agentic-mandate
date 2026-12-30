@@ -39,6 +39,18 @@ What every resource server checks, in this order, and rejects with 401/403 on fa
 | `phone_number`, `phone_number_verified` | gateway only: where approvals and WhatsApp notifications go. Body fields can never redirect them. |
 | `email`, `email_verified` | gateway only: where email notifications go |
 
+### Other agents: the MCP server (ADR D39)
+
+An MCP client signs the user in itself (code + PKCE, with consent) and never holds a token that is good at the bank agent:
+
+| Token | `audience` | `scope` | `azp` | Held by |
+|---|---|---|---|---|
+| the client's | `mandate-mcp` | `payments:status` | a client registered by hand | the MCP client |
+| after the MCP server's exchange | `bank-agent` | `payments:read` | `mandate-mcp` | the MCP server |
+
+`payments:read` opens the bank agent's payment status routes only, and only for the MCP server's SPIFFE ID and client. It
+cannot pay. The agent's client cannot get either scope. These tokens carry no email and no phone number.
+
 ## 2. Approval assertion (issued by the gateway, verified by the bank agent)
 
 Minted only after the gateway has (a) verified the WhatsApp webhook signature, (b) matched the
@@ -91,7 +103,7 @@ original request returns the existing payment.
 
 ## 3. Payment receipt (issued by the bank agent)
 
-JWS compact, `ES256`, attached to every terminal `payment.status_changed` event and returned by
+JWS compact, `ES256`, attached to every terminal or unresolved `payment.status_changed` event and returned by
 `GET /v1/payments/{id}`.
 
 ```
@@ -102,15 +114,24 @@ payload {
   "jti": "<payment id>",
   "iat": 1762500100,
   "intent_hash": "<canonical intent hash>",
-  "status": "settled" | "failed" | "rejected",
+  "status": "settled" | "failed" | "rejected" | "unresolved",
   "bank_payment_id": "<id from the bank, if any>",
   "end_to_end_id": "<end-to-end id sent to the bank>",
   "approval_jti": "<approval id, if approval was required>",
   "reason": "<machine reason code, if not settled>",
   "accepted_at": 1762500050,       // when the payment was accepted (contracts/evidence.md)
-  "delegation_serial": "<serial>"  // the payment certificate the bank verified, if a delegation was presented
+  "delegation_serial": "<serial>", // the payment certificate the bank verified, if a delegation was presented
+  "resolved_by": "operator",       // only when an operator recorded the bank's answer (ADR D35), with
+  "bank_reference": "<reference>", // the bank's reference for that answer
+  "decision_evidence_version": 1,  // on every payment accepted with a decision record (ADR D36), with
+  "decision_evidence_hash": "<base64url SHA-256>" // the digest of that record (contracts/evidence.md)
 }
 ```
+
+`unresolved` is an interim receipt: the payment may have reached the bank and the bank has not said
+what happened. It proves neither payment nor non-payment, and a later receipt with the same `jti`
+and a final status replaces it. `failed` means the payment provably never reached the bank, or the
+bank confirmed it holds no such payment (`reason` `not_found_at_bank`).
 
 ## Keys
 

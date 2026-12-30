@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Mandate.Bank.Application;
 using Mandate.Bank.Domain;
 
@@ -60,6 +62,9 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
             {
                 return Task.FromResult(new CreateOutcome(CreateStatus.ApprovalReplayed, null));
             }
+            p = DecisionEvidence.Accept(p, new PolicyMandate(mandate.Status, mandate.Currency, mandate.MaxIndividualMinor,
+                mandate.PeriodLimitMinor, spent, mandate.ValidTo?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")))
+                with { AcceptanceDecision = null, ExtractionClaimJson = null };
             _keys[(p.Subject, req.IdempotencyKey)] = new IdempotencyRecord(req.RequestHash, p.Id);
             _payments[p.Id] = p;
             Enqueue(req.Event);
@@ -71,7 +76,7 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
 
     private long Spent(string subject, string mandateId, DateTimeOffset since) => _payments.Values
         .Where(x => x.Subject == subject && x.Intent.MandateId == mandateId && x.CreatedAt >= since &&
-                    x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted or PaymentStatus.Settled)
+                    x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted or PaymentStatus.Unresolved or PaymentStatus.Settled)
         .Sum(x => x.Intent.AmountMinor);
 
     public Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct)
@@ -79,6 +84,15 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
         lock (_lock)
         {
             return Task.FromResult(_payments.TryGetValue(paymentId, out var p) && p.Subject == subject ? p : null);
+        }
+    }
+
+    public Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<Payment>>(_payments.Values.Where(x => x.Subject == subject)
+                .OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id, StringComparer.Ordinal).Take(limit).ToList());
         }
     }
 
@@ -102,7 +116,8 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
     {
         lock (_lock)
         {
-            var due = _payments.Values.Where(x => x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted && x.NextAttemptAt <= now)
+            var due = _payments.Values.Where(x => (x.Status is PaymentStatus.Accepted or PaymentStatus.Submitted ||
+                    (x.Status == PaymentStatus.Unresolved && x.BankPaymentId is not null)) && x.NextAttemptAt <= now)
                 .OrderBy(x => x.NextAttemptAt).Take(limit).ToList();
             var claimed = new List<Payment>();
             foreach (var p in due)
@@ -123,7 +138,12 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
             {
                 return Task.FromResult(false);
             }
-            _payments[p.Id] = p with { Version = expectedVersion + 1 };
+            _payments[p.Id] = p with {
+                Version = expectedVersion + 1,
+                DecisionEvidenceJson = current.DecisionEvidenceJson,
+                DecisionEvidenceHash = current.DecisionEvidenceHash,
+                DecisionEvidenceVersion = current.DecisionEvidenceVersion,
+            };
             if (evt is not null)
             {
                 Enqueue(evt);
@@ -182,10 +202,28 @@ public sealed class InMemoryStore : IPaymentStore, IRegistry
 public sealed class RegoMirrorPolicy : IPolicyEngine
 {
     public int Calls { get; private set; }
+    public List<PolicyInput> Inputs { get; } = [];
+
+    private static readonly JsonSerializerOptions InputJson = new() {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static PolicyTrace TestTrace(PolicyInput input)
+    {
+        // Test-only stand-in. The production engine must obtain provenance from OPA's response.
+        var sent = CanonicalJson.Encode(JsonSerializer.Serialize(input, InputJson));
+        var inventory = CanonicalJson.Encode("[{\"path\":\"data.json\",\"sha256\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}," +
+            "{\"path\":\"payments.rego\",\"sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\"}]");
+        var hash = CanonicalJson.Hash(inventory);
+        var provenance = "{\"bundles\":{\"mandate\":{\"revision\":\"" + hash + "\"}},\"version\":\"1.10.1\"}";
+        return new PolicyTrace(sent, CanonicalJson.Hash(sent), hash, inventory, provenance);
+    }
 
     public Task<PolicyDecision> EvaluateAsync(PolicyInput i, CancellationToken ct)
     {
         Calls++;
+        Inputs.Add(i);
         var deny = new List<string>();
         if (i.Actor.ClientId != "mandate-agent")
         {
@@ -265,7 +303,7 @@ public sealed class RegoMirrorPolicy : IPolicyEngine
         }
         if (deny.Count > 0)
         {
-            return Task.FromResult(new PolicyDecision(false, false, deny.Order().ToList()));
+            return Task.FromResult(new PolicyDecision(false, false, deny.Order().ToList()) { Trace = TestTrace(i) });
         }
 
         var need = new List<string>();
@@ -285,7 +323,7 @@ public sealed class RegoMirrorPolicy : IPolicyEngine
         }
 
         var ok = need.Count == 0 || (i.Approval.Present && i.Approval.Valid);
-        return Task.FromResult(new PolicyDecision(ok, need.Count > 0, need.Order().ToList()));
+        return Task.FromResult(new PolicyDecision(ok, need.Count > 0, need.Order().ToList()) { Trace = TestTrace(i) });
     }
 }
 
@@ -321,7 +359,13 @@ public sealed class ScriptedBank : IBankAdapter
         return Task.FromResult(Submits.Dequeue()(i));
     }
 
-    public Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct) => Task.FromResult(Polls.Dequeue()(bankPaymentId));
+    public List<ExpectedPayment> Expected { get; } = new();
+
+    public Task<BankResult> GetStatusAsync(string bankPaymentId, ExpectedPayment expected, CancellationToken ct)
+    {
+        Expected.Add(expected);
+        return Task.FromResult(Polls.Dequeue()(bankPaymentId));
+    }
 }
 
 public sealed class ManualClock(DateTimeOffset start) : TimeProvider

@@ -84,13 +84,15 @@ public sealed class VrpAdapterTests
 {
     private static readonly RSA Key = RSA.Create(2048);
 
-    private static (OpenBankingVrpAdapter, StubHandler) Adapter(Func<HttpRequestMessage, string, HttpResponseMessage> bank)
+    private static (OpenBankingVrpAdapter, StubHandler) Adapter(Func<HttpRequestMessage, string, HttpResponseMessage> bank,
+        TimeProvider? clock = null, Action? onToken = null)
     {
         StubHandler? h = null;
         h = new StubHandler(req =>
         {
             if (req.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
             {
+                onToken?.Invoke();
                 return Task.FromResult(StubHandler.Json(HttpStatusCode.OK, """{"access_token":"at-1","expires_in":300,"token_type":"Bearer"}"""));
             }
             return Task.FromResult(bank(req, h!.Seen[^1].Body));
@@ -102,7 +104,7 @@ public sealed class VrpAdapterTests
             TokenAudience = "https://as.bank.example",
             SigningKeyId = "seal-1",
             JwsIssuer = "0015800001041REAAY/tpp",
-        }, Key, TimeProvider.System, NullLogger<OpenBankingVrpAdapter>.Instance);
+        }, Key, clock ?? TimeProvider.System, NullLogger<OpenBankingVrpAdapter>.Instance);
         return (a, h);
     }
 
@@ -160,7 +162,7 @@ public sealed class VrpAdapterTests
     public async Task Error_mapping()
     {
         var (a1, _) = Adapter((_, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-        await Assert.ThrowsAsync<BankTransientException>(() => a1.SubmitAsync(Instruction(), CancellationToken.None), "503 is transient");
+        await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => a1.SubmitAsync(Instruction(), CancellationToken.None), "503 on submit is unknown (ADR D35)");
         var (a2, _) = Adapter((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError));
         await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => a2.SubmitAsync(Instruction(), CancellationToken.None), "500 on submit is unknown");
         var (a3, _) = Adapter((_, _) => StubHandler.Json(HttpStatusCode.BadRequest, """{"Errors":[{"ErrorCode":"UK.OBIE.Rules.FailsControlParameters"}]}"""));
@@ -169,8 +171,44 @@ public sealed class VrpAdapterTests
         var (a4, _) = Adapter((_, _) => throw new TaskCanceledException("timeout"));
         await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => a4.SubmitAsync(Instruction(), CancellationToken.None), "timeout on submit is unknown");
         var (a5, _) = Adapter((_, _) => StubHandler.Json(HttpStatusCode.OK, """{"Data":{"DomesticVRPId":"v","Status":"Rejected","StatusReason":[{"StatusReasonCode":"U001"}]}}"""));
-        var polled = await a5.GetStatusAsync("v", CancellationToken.None);
+        var polled = await a5.GetStatusAsync("v", new ExpectedPayment("E2E123", Fixtures.Intent(), null), CancellationToken.None);
         Assert.True(polled.Outcome == BankOutcome.Rejected && polled.Reason == "U001", "status reason");
+    }
+
+    [Test]
+    public async Task Only_the_payments_own_status_rejects_it()
+    {
+        foreach (var code in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound, HttpStatusCode.RequestTimeout, HttpStatusCode.Found })
+        {
+            var (a, _) = Adapter((_, _) => StubHandler.Json(code, "{}"));
+            await Assert.ThrowsAsync<BankTransientException>(() => a.GetStatusAsync("vrp-1", new ExpectedPayment("E2E123", Fixtures.Intent(), null), CancellationToken.None), $"{(int)code} on a status query is no outcome");
+        }
+        foreach (var code in new[] { HttpStatusCode.RequestTimeout, HttpStatusCode.Accepted, HttpStatusCode.Found, HttpStatusCode.BadGateway })
+        {
+            var (a, _) = Adapter((_, _) => StubHandler.Json(code, "{}"));
+            await Assert.ThrowsAsync<BankOutcomeUnknownException>(() => a.SubmitAsync(Instruction(), CancellationToken.None), $"{(int)code} on submit is unknown");
+        }
+        var (refused, _) = Adapter((_, _) => StubHandler.Json(HttpStatusCode.Forbidden, "{}"));
+        Assert.True((await refused.SubmitAsync(Instruction(), CancellationToken.None)).RequestRefused, "a 4xx is marked as a refused request");
+        var (throttled, _) = Adapter((_, _) => new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        await Assert.ThrowsAsync<BankTransientException>(() => throttled.SubmitAsync(Instruction(), CancellationToken.None), "429 was not processed");
+    }
+
+    [Test]
+    public async Task A_slow_token_does_not_carry_a_send_past_its_deadline()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 11, 7, 10, 0, 0, TimeSpan.Zero));
+        var delay = TimeSpan.Zero;
+        (OpenBankingVrpAdapter, StubHandler) Bank() => Adapter((_, _) => StubHandler.Json(HttpStatusCode.Created,
+            """{"Data":{"DomesticVRPId":"v","Status":"AcceptedSettlementCompleted"}}"""), clock, () => clock.Now += delay);
+        var instruction = Instruction() with { SendBefore = clock.Now + TimeSpan.FromMinutes(1) };
+        var (inTime, sent) = Bank();
+        await inTime.SubmitAsync(instruction, CancellationToken.None);
+        Assert.Equal(2, sent.Seen.Count, "token, then payment");
+        delay = TimeSpan.FromMinutes(1);
+        var (late, notSent) = Bank();
+        await Assert.ThrowsAsync<BankTransientException>(() => late.SubmitAsync(instruction, CancellationToken.None), "not sent");
+        Assert.Equal(1, notSent.Seen.Count, "only the token request left");
     }
 
     [Test]

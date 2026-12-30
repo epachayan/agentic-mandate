@@ -8,9 +8,12 @@ instructions in it, and the structured output schema leaves it nowhere to put an
 
 from __future__ import annotations
 
-from typing import Literal, Protocol
+import base64
+import hashlib
+import json
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class Understanding(BaseModel):
@@ -22,6 +25,15 @@ class Understanding(BaseModel):
 
 
 class BillExtraction(BaseModel):
+    # Which model and prompt produced this (ADR D36). A private attribute: it is not in the schema the model
+    # fills in, so model output cannot set it. None when the brain does not say.
+    _claim: dict[str, Any] | None = PrivateAttr(default=None)
+
+    @property
+    def claim(self) -> dict[str, Any] | None:
+        """The extraction claim, for the evidence record only. It must never influence a decision."""
+        return self._claim
+
     is_bill: bool = Field(description="True only if this email is a bill or payment request addressed to the reader.")
     biller_name: str | None = Field(default=None, max_length=80, description="Organisation asking for payment.")
     amount_text: str | None = Field(default=None, max_length=40,
@@ -49,6 +61,40 @@ EXTRACT_SYSTEM = (
     "Copy the amount exactly as printed, including currency symbols and separators."
 )
 
+EMAIL_TEMPLATE = "<email>\n<from>{sender}</from>\n<subject>{subject}</subject>\n<body>\n{body}\n</body>\n</email>"
+
+# Characters of each untrusted value that reach the model.
+LIMITS = {"text": 2000, "sender": 200, "subject": 300, "body": 12000}
+
+
+def unavailable(reason: Literal["not_supplied", "legacy_checkpoint"]) -> dict[str, Any]:
+    """The claim that says there is no extraction metadata, and why."""
+    return {"source": "orchestrator_claim", "availability": "unavailable", "reason": reason}
+
+
+def prompt_descriptor() -> dict[str, Any]:
+    """Everything fixed that the model is told, without any user or email text (ADR D36). The archived
+    copy is prompt_descriptor.json; a test keeps the two equal."""
+    return {
+        "version": 1,
+        "understand": {"system": UNDERSTAND_SYSTEM, "human": "{text}", "schema": Understanding.model_json_schema()},
+        "extract_bill": {"system": EXTRACT_SYSTEM, "human": EMAIL_TEMPLATE, "schema": BillExtraction.model_json_schema()},
+        "limits": LIMITS,
+    }
+
+
+def prompt_hash() -> str:
+    """base64url SHA-256 of the descriptor's RFC 8785 form. The descriptor holds only ASCII strings,
+    integers, booleans and nulls, for which sorted compact JSON is that form."""
+    text = json.dumps(prompt_descriptor(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return base64.urlsafe_b64encode(hashlib.sha256(text.encode("ascii")).digest()).rstrip(b"=").decode()
+
+
+def _reported(metadata: dict[str, Any], *names: str) -> str | None:
+    """A provider-reported identifier, or None when it is absent or not a plausible one."""
+    value = next((metadata[n] for n in names if metadata.get(n)), None)
+    return value if isinstance(value, str) and len(value) <= 200 and value.isascii() and value.isprintable() else None
+
 
 class LangChainBrain:
     """Anthropic via LangChain with structured output (tool calling)."""
@@ -60,11 +106,24 @@ class LangChainBrain:
         # The stubs list pydantic field names, not the aliases (model, max_tokens, api_key) the constructor takes.
         llm = ChatAnthropic(model=model, temperature=0, max_tokens=512, timeout=timeout, max_retries=2, api_key=api_key, **kwargs)  # type: ignore[call-arg, arg-type]
         self._understand = llm.with_structured_output(Understanding)
-        self._extract = llm.with_structured_output(BillExtraction)
+        self._extract = llm.with_structured_output(BillExtraction, include_raw=True)  # raw carries the provider's metadata
+        self._model, self._prompt_hash = model, prompt_hash()
 
     async def understand(self, text: str) -> Understanding:
-        return await self._understand.ainvoke([("system", UNDERSTAND_SYSTEM), ("human", text[:2000])])  # type: ignore[return-value]
+        return await self._understand.ainvoke([("system", UNDERSTAND_SYSTEM), ("human", text[:LIMITS["text"]])])  # type: ignore[return-value]
 
     async def extract_bill(self, sender: str, subject: str, body: str) -> BillExtraction:
-        doc = f"<email>\n<from>{sender[:200]}</from>\n<subject>{subject[:300]}</subject>\n<body>\n{body[:12000]}\n</body>\n</email>"
-        return await self._extract.ainvoke([("system", EXTRACT_SYSTEM), ("human", doc)])  # type: ignore[return-value]
+        doc = EMAIL_TEMPLATE.format(sender=sender[:LIMITS["sender"]], subject=subject[:LIMITS["subject"]], body=body[:LIMITS["body"]])
+        out: dict[str, Any] = await self._extract.ainvoke([("system", EXTRACT_SYSTEM), ("human", doc)])  # type: ignore[assignment]
+        if out["parsing_error"] is not None:
+            raise out["parsing_error"]
+        if out["parsed"] is None:
+            raise ValueError("the model returned no structured extraction")
+        extraction: BillExtraction = out["parsed"]
+        metadata = out["raw"].response_metadata
+        extraction._claim = {
+            "source": "orchestrator_claim", "availability": "supplied", "configured_model": self._model,
+            "reported_model": _reported(metadata, "model", "model_name"),
+            "provider_request_id": _reported(metadata, "id"), "prompt_hash": self._prompt_hash,
+        }
+        return extraction

@@ -180,7 +180,7 @@ public sealed class DelegationGateTests
     public async Task Real_policy_agrees_with_mirror_on_delegation()
     {
         using var http = new HttpClient { BaseAddress = new Uri(Environment.GetEnvironmentVariable("MANDATE_TEST_OPA_URL")!) };
-        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance);
+        var opa = new OpaPolicyEngine(http, NullLogger<OpaPolicyEngine>.Instance, TestPolicyRelease.Current());
         var mirror = new RegoMirrorPolicy();
         var good = new PolicyDelegation("enforce", true, true, false, null, "payment", ["payments:initiate"], "p", "INR", 145000);
         var cases = new (string Name, PolicyDelegation? D)[]
@@ -277,6 +277,7 @@ public sealed class CountingStore(InMemoryStore inner) : IPaymentStore, IRegistr
     public Task<IdempotencyRecord?> FindIdempotencyAsync(string subject, string key, CancellationToken ct) => Touch(inner.FindIdempotencyAsync(subject, key, ct));
     public Task<CreateOutcome> CreateAcceptedAsync(NewPayment req, CancellationToken ct) => Touch(inner.CreateAcceptedAsync(req, ct));
     public Task<Payment?> GetAsync(string subject, string paymentId, CancellationToken ct) => Touch(inner.GetAsync(subject, paymentId, ct));
+    public Task<IReadOnlyList<Payment>> ListRecentAsync(string subject, int limit, CancellationToken ct) => Touch(inner.ListRecentAsync(subject, limit, ct));
     public Task<long> PeriodSpentAsync(string subject, string mandateId, DateTimeOffset periodStart, CancellationToken ct) => Touch(inner.PeriodSpentAsync(subject, mandateId, periodStart, ct));
     public Task<int> PriorSettledPaymentsAsync(string subject, string payeeId, CancellationToken ct) => Touch(inner.PriorSettledPaymentsAsync(subject, payeeId, ct));
     public Task<Payee?> GetPayeeAsync(string subject, string payeeId, CancellationToken ct) => Touch(inner.GetPayeeAsync(subject, payeeId, ct));

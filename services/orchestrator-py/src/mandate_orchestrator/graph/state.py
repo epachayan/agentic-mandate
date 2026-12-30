@@ -14,6 +14,8 @@ from .rules import AUTOPAY_SENDER_SUFFIXES
 
 # Payment statuses after which nothing changes.
 TERMINAL = {"settled", "failed", "rejected"}
+# The bank has not said what happened (ADR D35): the user is told so, and the run keeps waiting.
+UNRESOLVED = "unresolved"
 
 
 class RunState(TypedDict):

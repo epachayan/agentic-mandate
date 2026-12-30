@@ -11,6 +11,7 @@ terminate mTLS in a sidecar can use svid_mode=insecure-dev only behind that side
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import ssl
 from dataclasses import dataclass, field
@@ -53,6 +54,29 @@ def spiffe_context(cert: str, key: str, bundle: str) -> ssl.SSLContext:
     return ctx
 
 
+class SvidFiles:
+    """The TLS context of the SVID files, renewed when they change. An SVID lives an hour and spiffe-helper replaces
+    the files before that, so a context built once at start-up stops being accepted."""
+
+    def __init__(self, cert: str, key: str, bundle: str) -> None:
+        self._files = (cert, key, bundle)
+        self._stamp = self._mtimes()
+        self.context = spiffe_context(*self._files)
+
+    def _mtimes(self) -> tuple[int, ...]:
+        return tuple(os.stat(f).st_mtime_ns for f in self._files)
+
+    def current(self) -> ssl.SSLContext:
+        """The context for new connections: the files' present content, or the last good one while they are replaced."""
+        try:
+            stamp = self._mtimes()
+            if stamp != self._stamp:
+                self.context, self._stamp = spiffe_context(*self._files), stamp
+        except (OSError, ssl.SSLError):
+            pass  # caught half written; the next call tries again
+        return self.context
+
+
 def peer_spiffe_id(der: bytes) -> str | None:
     cert = x509.load_der_x509_certificate(der)
     try:
@@ -64,14 +88,44 @@ def peer_spiffe_id(der: bytes) -> str | None:
 
 
 class ServiceClient:
-    def __init__(self, base_url: str, *, verify: ssl.SSLContext | bool, expected_id: str | None,
+    def __init__(self, base_url: str, *, verify: SvidFiles | bool, expected_id: str | None,
                  timeout: float = 15.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._expected = expected_id
-        self.http = httpx.AsyncClient(base_url=base_url, verify=verify, timeout=timeout, transport=transport,
-                                      headers={"Accept": "application/json"})
+        self._svid = verify if isinstance(verify, SvidFiles) else None
+        self._tls: ssl.SSLContext | bool = verify.current() if isinstance(verify, SvidFiles) else verify
+        self._base_url, self._timeout, self._transport = base_url, timeout, transport
+        self.http = self._client()
+        self._active: dict[httpx.AsyncClient, int] = {}
+        self._retired: set[httpx.AsyncClient] = set()
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=self._base_url, verify=self._tls, timeout=self._timeout, transport=self._transport,
+                                 headers={"Accept": "application/json"})
+
+    async def _follow_svid(self) -> None:
+        """Moves to a new connection pool after the SVID changed. Calls in flight finish on the old one."""
+        if self._svid is not None and (tls := self._svid.current()) is not self._tls:
+            old = self.http
+            self._tls = tls
+            self.http = self._client()
+            if self._active.get(old, 0):
+                self._retired.add(old)
+            else:
+                await old.aclose()
+
+    async def _release(self, client: httpx.AsyncClient) -> None:
+        remaining = self._active[client] - 1
+        if remaining:
+            self._active[client] = remaining
+        else:
+            del self._active[client]
+            if client in self._retired:
+                self._retired.remove(client)
+                await client.aclose()
 
     async def aclose(self) -> None:
-        await self.http.aclose()
+        for client in (self.http, *self._retired):
+            await client.aclose()
 
     def _check_peer(self, resp: httpx.Response) -> None:
         if self._expected is None:
@@ -90,8 +144,11 @@ class ServiceClient:
         hdrs = {"Authorization": f"Bearer {token}", **(headers or {})}
         delay = 0.25
         for attempt in range(1, attempts + 1):
+            await self._follow_svid()
+            client = self.http
+            self._active[client] = self._active.get(client, 0) + 1
             try:
-                resp = await self.http.request(method, path, json=json, params=params, headers=hdrs)
+                resp = await client.request(method, path, json=json, params=params, headers=hdrs)
                 self._check_peer(resp)
             except (httpx.TransportError, httpx.TimeoutException) as e:
                 if attempt == attempts:
@@ -105,6 +162,8 @@ class ServiceClient:
                         raise Transient(f"HTTP {resp.status_code} from {path}")
                 else:
                     raise Problem(resp.status_code, body.get("type", "about:blank"), body.get("detail", ""), body)
+            finally:
+                await self._release(client)
             await asyncio.sleep(delay + random.uniform(0, delay))
             delay *= 2
         raise Transient("unreachable")

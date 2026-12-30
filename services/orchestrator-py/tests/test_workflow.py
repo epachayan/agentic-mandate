@@ -75,6 +75,23 @@ async def test_approval_path_end_to_end():
         ("gateway", "approvals:request"), ("gateway", "notify:send")}
 
 
+@pytest.mark.parametrize(("final", "says"), [("settled", "Paid ₹"), ("failed", "No money left your account")])
+async def test_unresolved_payment_is_reported_as_unknown_then_as_the_bank_answers(final, says):
+    w = World()
+    w.gateway.mail = [bescom_mail("2,450.00")]
+    await w.d.handle(inbound("please pay my BESCOM bill"))
+    s = await w.state(RUN)
+    await w.d.handle(approval_decided(w.gateway.approvals[f"{RUN}:approval"], RUN, "approved", s["intent_hash"]))
+    payment = {**(await w.state(RUN))["payment"], "intent_hash": s["intent_hash"]}
+    assert await w.d.handle(payment_status(payment, RUN, "unresolved", "evt_p1", "outcome_unknown")) == "resumed"
+    note = w.gateway.notifications[f"{RUN}:unresolved"]["text"]
+    assert "don't know yet" in note and "don't pay this bill again" in note
+    assert "No money left" not in note and "Paid" not in note
+    assert f"{RUN}:result" not in w.gateway.notifications and "outcome" not in await w.state(RUN)  # still waiting
+    assert await w.d.handle(payment_status(payment, RUN, final, "evt_p2", None if final == "settled" else "not_found_at_bank")) == "resumed"
+    assert (await w.state(RUN))["outcome"] == final and says in w.gateway.notifications[f"{RUN}:result"]["text"]
+
+
 async def test_small_payment_skips_approval():
     w = World()
     w.gateway.mail = [bescom_mail("450.00")]

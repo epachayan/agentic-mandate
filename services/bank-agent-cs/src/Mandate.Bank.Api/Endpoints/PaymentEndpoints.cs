@@ -50,7 +50,7 @@ internal static class PaymentEndpoints
             }
             var key = http.Request.Headers["Idempotency-Key"].ToString();
             var result = await svc.SubmitAsync(caller, key, body.Reference!, body.Intent!, body.Assertion, ct, gate.Policy,
-                RequestContext.Verified(http, gate));
+                RequestContext.Verified(http, gate), body.ExtractionClaimJson);
             return SubmitResponse(result);
         }).RequireAuthorization("payments");
 
@@ -82,6 +82,7 @@ internal static class PaymentEndpoints
         SubmitStatus.Conflict => ProblemResults.Problem(422, "idempotency_key_reused", r.Detail!, null),
         SubmitStatus.NotFound => ProblemResults.Problem(404, "mandate_not_found", r.Detail!, r.Decision),
         SubmitStatus.MandateUnavailable => ProblemResults.Problem(409, "mandate_unavailable", r.Detail!, null),
+        SubmitStatus.ProvenanceInvalid => ProblemResults.Problem(503, "policy_provenance_invalid", "OPA policy provenance does not match the pinned release", r.Decision),
         SubmitStatus.Forbidden => ProblemResults.Problem(403, "subject_mismatch", r.Detail!, null),
         _ => ProblemResults.Problem(400, "invalid_request", r.Detail ?? "invalid request", null),
     };

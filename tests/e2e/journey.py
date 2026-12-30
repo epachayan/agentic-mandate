@@ -11,6 +11,8 @@
  9. Agent Trust Layer: the payment carried a delegation; a run cannot exceed its ceiling; a delegation
     for another payee is a hard deny; revoking a run stops its payment sub-agent within the bound;
     an expired delegation is rejected and renewal works
+10. MCP server (tests/e2e/mcp_steps.py, ADR D39): another agent signs the user in and reads the payment's status;
+    its token and the server's identity can do nothing else
 """
 
 from __future__ import annotations
@@ -175,6 +177,8 @@ def main() -> None:
         print("PASS (trust layer steps skipped for the demo)")
         return
     import delegation_steps
+    import mcp_steps
+    mcp_steps.run(step, (W / "sub").read_text().strip(), delegation_steps._token)  # 10: another agent asks, over MCP
     delegation_steps.run(step, (W / "sub").read_text().strip())
     print("PASS")
 

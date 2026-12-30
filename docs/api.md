@@ -26,17 +26,29 @@ is `403 delegation_missing`, `403 delegation_invalid` or `403 delegation_revoked
 verifier's reason) before the handler runs; `observe` only logs and counts. `POST /v1/system/link-invites`
 (no run yet) takes no delegation.
 
-## Bank agent (`:8443`, caller: orchestrator)
+## Bank agent (`:8443`, callers: orchestrator; operator; MCP server for payment status only)
 
 | Method & path | Scope | Notes |
 |---|---|---|
 | `POST /v1/payments:evaluate` | `payments:initiate` | header `Mandate-Delegation` (payment certificate chain); `{intent, approval_assertion?}` → `{allow, require_approval, reasons[], intent_hash, payee}`; no side effects |
-| `POST /v1/payments` | `payments:initiate` | header `Idempotency-Key`; `{intent, client_reference, approval_assertion?}` → `202` payment, `200` replay; `403 approval_required` (with `reasons`), `403 policy_denied`, `422 idempotency_key_reused`, `404 mandate_not_found` |
-| `GET /v1/payments/{id}` | `payments:initiate` | payment with `receipt` once terminal |
-| `GET /v1/payments/{id}/evidence?sub=` | operator: mTLS peer in `Bank:EvidenceOperatorIds`, token client in `Bank:EvidenceAgents`, scope `evidence:read` | the evidence bundle version 2 (`contracts/evidence.md`) of user `sub`'s terminal payment, with the trust authority's audit proof up to acceptance and its inclusion in a signed tree head (ADR D27); not delegation-gated (it must stay readable after the run's certificates expire or are revoked); `403 evidence_operator_only` for anyone else, including the orchestrator; `400 invalid_request` without `sub`; `404 not_found`; `409 evidence_unavailable` before the payment is terminal or when it was made without a delegation, `502 audit_proof_unavailable` |
+| `POST /v1/payments` | `payments:initiate` | header `Idempotency-Key`; `{intent, client_reference, approval_assertion?, extraction_claim?}` (the claim is evidence only and is described below) → `202` payment, `200` replay; `403 approval_required` (with `reasons`), `403 policy_denied`, `503 policy_provenance_invalid`, `422 idempotency_key_reused`, `404 mandate_not_found` |
+| `GET /v1/payments/{id}` | `payments:initiate` | payment with `receipt` once final or unresolved (an interim receipt, ADR D35) |
+| `GET /v1/payments/{id}/evidence?sub=` | operator: mTLS peer in `Bank:EvidenceOperatorIds`, token client in `Bank:EvidenceAgents`, scope `evidence:read` | the evidence bundle (`contracts/evidence.md`) of user `sub`'s final or unresolved payment: version 4 when the external bank signed its final answer (ADR D40), version 3 with the record of what decided it (ADR D36), or version 2 for a payment accepted before that record existed; with the trust authority's audit proof up to acceptance and its inclusion in a signed tree head (ADR D27); not delegation-gated (it must stay readable after the run's certificates expire or are revoked); `403 evidence_operator_only` for anyone else, including the orchestrator; `400 invalid_request` without `sub`; `404 not_found`; `409 evidence_unavailable` before the payment is final or unresolved or when it was made without a delegation, `502 audit_proof_unavailable` |
+| `POST /v1/payments/{id}/reconciliation` | operator, as for the evidence export, with scope `payments:reconcile` | header `Idempotency-Key`; `{sub, outcome: settled\|rejected\|not_found, bank_reference}` records the bank's answer about an unresolved payment (ADR D35) and returns it with its final receipt; it never sends a payment; `403 reconciliation_operator_only`, `404 not_found`, `409 payment_not_unresolved`, `409 outcome_not_proven` (not_found inside the bank's 24 h window, or after the bank acknowledged the payment), `422 idempotency_key_reused` |
+| `GET /v1/payment-status`, `GET /v1/payment-status/{id}` | status reader: mTLS peer in `Bank:StatusReaderIds`, token client in `Bank:StatusReaderAgents`, scope `payments:read` (ADR D39) | the token user's last 20 payments, newest first, as `{payments: [...]}`, or one payment: `{payment_id, status, amount, currency, payee_name?, created_at, updated_at}`; `403 status_reader_only` for anyone else, and for a status reader on any other route; `404 not_found` |
 | `GET /v1/payees` | `payees:read` | active payees: id, display name, masked account, aliases |
 | `GET /v1/mandates` | `payees:read` | limits and `period_spent_minor` |
 | `GET /.well-known/jwks.json` | none | receipt keys |
+
+`extraction_claim` (ADR D36) is what the orchestrator says about how the bill was read. It never affects
+authorization, and it is not proof that a provider ran that model or prompt. Either:
+
+* `{source: "orchestrator_claim", availability: "supplied", configured_model, reported_model, provider_request_id, prompt_hash}`:
+  the two provider values may be null and all are at most 200 characters; `provider_request_id` is the
+  provider's message id; `prompt_hash` is the base64url SHA-256 of the canonical
+  `services/orchestrator-py/src/mandate_orchestrator/prompt_descriptor.json`; or
+* `{source: "orchestrator_claim", availability: "unavailable", reason}` with reason `not_supplied`, or
+  `legacy_checkpoint` for a run that read the bill before this field existed.
 
 `POST /v1/payments`, `GET /v1/payments/{id}` (scope `payments:initiate`; an expired but otherwise valid delegation
 is accepted for this read, as for a replay), `GET /v1/payees` and `GET /v1/mandates` also take `Mandate-Delegation`;
@@ -67,3 +79,11 @@ Health listener (`:8080`): `/healthz`, `/readyz`.
 ## Orchestrator (`:8080`, public via ingress for `/link/*` only)
 
 `GET /link/start?t=`, `GET /link/callback`, `/healthz`, `/readyz`, `/metrics`.
+
+## MCP server (`:8080`, public via ingress for `/mcp` and its OAuth metadata only)
+
+| Method and path | Auth | Notes |
+|---|---|---|
+| `POST /mcp` | bearer token with audience `mandate-mcp` from a client in `MANDATE_MCP_ALLOWED_CLIENTS`; `payments:status` for the tools | MCP 2026-07-28, one JSON-RPC message: `server/discover`, `tools/list`, `tools/call` (`payment_status`, `list_recent_payments`); `401` and `403` carry `WWW-Authenticate` with the metadata address and the scope |
+| `GET /.well-known/oauth-protected-resource[/mcp]` | none | RFC 9728 metadata: the authorization server and scope |
+| `GET /healthz`, `/readyz`, `/metrics` | cluster only | ready once the realm's signing keys were read |

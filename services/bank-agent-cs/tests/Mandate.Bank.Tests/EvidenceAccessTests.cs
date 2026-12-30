@@ -97,6 +97,22 @@ public sealed class EvidenceAccessTests
         // the operator cannot act as an agent: its client is not an allowed agent on the payment routes
         var payees = await Get("/v1/payees", Token("mandate-operator", "payees:read evidence:read"));
         Assert.True(payees.Status == HttpStatusCode.Forbidden && payees.Body.Contains("agent_not_allowed"), "operator on /v1/payees: " + payees.Body);
+        // reconciliation (ADR D35): the same rules with its own scope
+        foreach (var (azp, scope, why) in new[] { ("mandate-agent", "payments:initiate payments:reconcile", "mTLS peer"), ("mandate-operator", "payments:reconcile", "mTLS peer") })
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/payments/pay_x/reconciliation") {
+                Content = new StringContent($$"""{"sub":"{{Fixtures.Subject}}","outcome":"settled","bank_reference":"C1"}""", System.Text.Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(azp, scope));
+            req.Headers.Add("Idempotency-Key", "recon-0001");
+            using var resp = await http.SendAsync(req);
+            var text = await resp.Content.ReadAsStringAsync();
+            Assert.True(resp.StatusCode == HttpStatusCode.Forbidden && text.Contains("reconciliation_operator_only") && text.Contains(why), "reconcile refused: " + text);
+        }
+        Assert.True(EvidenceAccess.Refusal(Operator, User("mandate-operator", "evidence:read"), OperatorIds, OperatorAgents, ReconciliationEndpoints.Scope) is not null,
+            "evidence:read does not allow reconciliation");
+        Assert.True(EvidenceAccess.Refusal(Operator, User("mandate-operator", "payments:reconcile"), OperatorIds, OperatorAgents, ReconciliationEndpoints.Scope) is null,
+            "payments:reconcile does");
         Assert.Equal(0, store.Touches, "the store is not touched by refused requests");
         await app.StopAsync();
         _ = JsonDocument.Parse("{}");

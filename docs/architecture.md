@@ -17,6 +17,7 @@ and email with a signed receipt.
 | **orchestrator** | Python, LangGraph | the conversation and workflow state, account links (realm refresh tokens), the LLM | Google tokens, bank credentials, signing keys |
 | **trust-authority** | Go | agent certificates (online intermediate CA key), revocation list, hash-chained audit log with a Merkle tree | approval, receipt or bank keys, any path to the bank, the ability to pay |
 | **bank-agent** | C#, ASP.NET Core | payee and mandate registry, payment execution, spend limits, receipts and the bank's Open Banking credentials | Google tokens, WhatsApp credentials, the approval key |
+| **mcp-server** | Python | the MCP endpoint through which other agents read payment status (ADR D39) | any scope that can pay, a path to the gateway or the trust authority, account numbers |
 
 Each service holds the secrets for the systems it talks to. These boundaries constrain a
 compromised orchestrator while the gateway, bank agent, registry and policy remain trusted.
@@ -100,7 +101,7 @@ sequenceDiagram
 | Errors | RFC 9457 problem details | all HTTP APIs |
 | Idempotency | `Idempotency-Key` (IETF httpapi draft semantics) | approvals, payments, notifications |
 | Workflow durability | checkpoint per step, interrupts for humans/events | LangGraph + PostgresSaver |
-| Observability | OpenTelemetry traces + metrics (OTLP) | all three services, collector redacts PII |
+| Observability | OpenTelemetry traces + metrics (OTLP) | gateway, orchestrator, bank agent and trust authority; the MCP server has Prometheus metrics only; the collector redacts PII |
 | Supply chain | SLSA provenance, SBOM, keyless signing | buildx + cosign in CI |
 
 ## Reliability properties
@@ -120,12 +121,15 @@ sequenceDiagram
   submissions and with mandate changes between policy evaluation and commit.
 * **Unknown outcomes are not failures.** A timeout or 5xx after the request reached the bank
   marks the payment `submitted` with `outcome_unknown` and resubmits with the same idempotency
-  key. The creditor and initiation are captured when the payment is accepted, so these retries do
+  key, for at most 23 hours after the first send. Each send is recorded before it happens. Without
+  an answer the payment becomes `unresolved`, never `failed`: the user is told the outcome is not
+  known, the spend stays reserved, and only the bank's answer, polled or recorded by an operator,
+  closes it (ADR D35). The creditor and initiation are captured when the payment is accepted, so these retries do
   not depend on mutable registry state. Settlement tests cover retries and ownership of the
   accepted instruction; current execution evidence is in [publication-readiness.md](publication-readiness.md).
 * **Crash-safe workflows.** LangGraph checkpoints each step to Postgres (`durability="sync"`); a
   run waiting for a human or a bank survives restarts (tested by tearing down and rebuilding the
   process); per-run advisory locks serialise events for one run across replicas.
-* **Horizontal scale.** All three services are stateless; work is leased with
+* **Horizontal scale.** All five services keep their state outside the process; work is leased with
   `FOR UPDATE SKIP LOCKED` (outbox relays, settlement workers) or JetStream durable consumers
   (orchestrator, scaled by KEDA on consumer lag).
