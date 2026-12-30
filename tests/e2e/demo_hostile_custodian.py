@@ -78,6 +78,11 @@ def reseal(bundle: Bundle, key: ec.EllipticCurvePrivateKey, record: Callable[[di
     return out
 
 
+def without_bank_answer(bundle: Bundle) -> Bundle:
+    """The keeper can always leave the external bank's answer out: the bundle is then a version 3 one."""
+    return {**{k: v for k, v in copy.deepcopy(bundle).items() if k != "bank_response"}, "version": 3}
+
+
 def earliest_acceptance(bundle: Bundle) -> int:
     """How far back acceptance can be moved: both agent certificates must have been valid already."""
     certs = [x509.load_der_x509_certificate(base64.urlsafe_b64decode(c + "=" * (-len(c) % 4))) for c in json.loads(bundle["delegation"])]
@@ -97,13 +102,13 @@ def conflicting(first: str, second: str) -> bool:
 
 
 def attacks(good: Bundle, key: ec.EllipticCurvePrivateKey, intent_hash: Callable[[dict], str]) -> Iterator[Attack]:
-    """good: a genuine version 3 bundle of a settled payment that the user approved."""
+    """good: a genuine version 4 bundle of a settled payment that the user approved and the external bank confirmed."""
     changed = copy.deepcopy(good)
     changed["intent"]["payee_id"] = "payee-attacker"
     yield Attack(DATABASE, "changes the payee in the stored payment", changed,
                  frozenset({"intent_mismatch", "certificate_invalid", "decision_evidence_mismatch"}),
                  {"records_bound": CONTRADICTED, "gateway_approval": OPEN, "delegated_authority": OPEN, "unrevoked_at_acceptance": OPEN,
-                  "issuance_in_history": OPEN, "decision_record": OPEN, "recorded_paid": OPEN},
+                  "issuance_in_history": OPEN, "decision_record": OPEN, "recorded_paid": OPEN, "bank_confirmed_paid": OPEN},
                  "caught: the receipt and the approval sign the intent")
     dropped = {**copy.deepcopy(good), "approval_assertion": None}
     yield Attack(DATABASE, "deletes the user's approval", dropped, frozenset({"assertion_missing"}),
@@ -114,7 +119,10 @@ def attacks(good: Bundle, key: ec.EllipticCurvePrivateKey, intent_hash: Callable
                  {"records_bound": OPEN, "decision_record": OPEN}, "caught: the receipt signs the record's digest")
     # Signed here to stand for the interim receipt that the bank agent itself signs while an outcome is unknown.
     interim = {**copy.deepcopy(good), "receipt": forge(good["receipt"], key, status="unresolved")}
-    yield Attack(DATABASE, "puts back an earlier, genuine 'unresolved' receipt", interim, frozenset(), {"recorded_paid": OPEN},
+    yield Attack(DATABASE, "puts back an earlier, genuine 'unresolved' receipt", interim, frozenset({"bank_response_mismatch"}), {"recorded_paid": OPEN},
+                 "caught: the external bank's signed answer says that it was completed")
+    yield Attack(DATABASE, "does the same and hides the external bank's answer", without_bank_answer(interim), frozenset(),
+                 {"recorded_paid": OPEN, "bank_confirmed_paid": OPEN},
                  "NOT caught: the evidence says 'cannot be determined'; only someone who kept the final receipt can show it")
 
     other = {**good["intent"], "payee_id": "payee-attacker"}
@@ -130,8 +138,12 @@ def attacks(good: Bundle, key: ec.EllipticCurvePrivateKey, intent_hash: Callable
                  frozenset({"certificate_invalid", "assertion_invalid"}), {"gateway_approval": CONTRADICTED, "delegated_authority": CONTRADICTED},
                  "caught: the certificates and the approval did not exist yet")
 
-    yield Attack(KEY, "signs 'failed' for the payment that was made", reseal(good, key, status="failed"), frozenset(),
-                 {"recorded_paid": CONTRADICTED}, "NOT caught by the bundle: the outcome is the bank agent's word alone")
+    failed = reseal(good, key, status="failed")
+    yield Attack(KEY, "signs 'failed' for the payment that was made", failed, frozenset({"bank_response_mismatch"}),
+                 {"recorded_paid": CONTRADICTED}, "caught: the external bank signed that it was completed")
+    yield Attack(KEY, "does the same and hides the external bank's answer", without_bank_answer(failed), frozenset(),
+                 {"recorded_paid": CONTRADICTED, "bank_confirmed_paid": OPEN},
+                 "NOT caught by the bundle, but 'the bank confirmed it' stays open; the bank can still be asked")
 
     def no_approval(record: dict) -> None:
         record["decision"].update(require_approval=False, reasons=[])
@@ -173,7 +185,7 @@ def main() -> int:
     w = pathlib.Path(os.environ.get("E2E_DIR", "/tmp/e2e"))
     saved = w / "demo-evidence"
     files = {"bundle": saved / "bundle.json", "gateway": saved / "gateway-jwks.json", "bank": saved / "bank-jwks.json",
-             "trust": saved / "trust-jwks.json", "trust_bundle": w / "pki" / "delegation" / "bundle.pem"}
+             "trust": saved / "trust-jwks.json", "aspsp": w / "keys" / "aspsp-jwks.json", "trust_bundle": w / "pki" / "delegation" / "bundle.pem"}
     good = json.loads(files["bundle"].read_text(encoding="utf-8"))
     key = serialization.load_pem_private_key((w / "keys" / "receipt.pem").read_bytes(), password=None)
     assert isinstance(key, ec.EllipticCurvePrivateKey)

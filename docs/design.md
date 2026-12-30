@@ -1141,5 +1141,5 @@ Layers: transport (`internal/httpapi`, thin handlers) calls use cases (`internal
 | bank agent | verifies R1 to R10 before the store on evaluate, submit, payees, mandates; R11 for payments in OPA; revocation list refreshed every 10 s plus events; fail closed after 30 s |
 | orchestrator | issues after classification, binds the payment certificate after validation, renews on resume, revokes at terminal states, attaches the header to every call |
 | gateway | verifies R1 to R10 plus the route's scope on mail, approval, connection and notification routes (ADR D24); same revocation cache rules as the bank |
-| bank agent, evidence | keeps the verified delegation and approval with each payment; exports evidence version 2 to operators only (ADR D27) |
+| bank agent, evidence | keeps the verified delegation and approval with each payment; exports evidence version 4 (3 or 2 without the bank's signed answer or a decision record) to operators only (ADR D27, D36, D40) |
 | audit monitor (`tools/audit-monitor`) | every 10 minutes, checks the current signed tree head against the last one it stored, with a consistency proof and pinned keys; may read nothing else (ADR D26, D37) |

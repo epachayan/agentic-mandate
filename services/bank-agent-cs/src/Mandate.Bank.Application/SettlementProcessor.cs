@@ -207,10 +207,10 @@ public sealed class SettlementProcessor(
         switch (result.Outcome)
         {
             case BankOutcome.Settled:
-                await FinishAsync(p, PaymentStatus.Settled, now, null, result.BankPaymentId, ct);
+                await FinishAsync(p, PaymentStatus.Settled, now, null, result.BankPaymentId, ct, result.Response);
                 break;
             case BankOutcome.Rejected:
-                await FinishAsync(p, PaymentStatus.Rejected, now, Truncate(result.Reason ?? "rejected_by_bank"), result.BankPaymentId, ct);
+                await FinishAsync(p, PaymentStatus.Rejected, now, Truncate(result.Reason ?? "rejected_by_bank"), result.BankPaymentId, ct, result.Response);
                 break;
             case BankOutcome.Pending when p.Status == PaymentStatus.Unresolved:
                 await SaveAsync(p, p with { NextAttemptAt = now + options.UnresolvedPollInterval, UpdatedAt = now }, null, ct);
@@ -288,13 +288,14 @@ public sealed class SettlementProcessor(
     private Task UnresolveAsync(Payment p, DateTimeOffset now, string reason, CancellationToken ct) =>
         SignAndSaveAsync(p, p.TransitionTo(PaymentStatus.Unresolved, now, reason) with { NextAttemptAt = now + options.UnresolvedPollInterval }, now, ct);
 
-    private Task FinishAsync(Payment p, PaymentStatus terminal, DateTimeOffset now, string? reason, string? bankPaymentId, CancellationToken ct)
+    private Task FinishAsync(Payment p, PaymentStatus terminal, DateTimeOffset now, string? reason, string? bankPaymentId, CancellationToken ct,
+        SignedBankResponse? response = null)
     {
         if (terminal == PaymentStatus.Failed && p.FirstSentAt is not null)
         {
             throw new InvalidOperationException($"payment {p.Id} may have reached the bank and cannot be failed here");
         }
-        return SignAndSaveAsync(p, p.TransitionTo(terminal, now, reason, bankPaymentId) with { Reason = reason }, now, ct);
+        return SignAndSaveAsync(p, p.TransitionTo(terminal, now, reason, bankPaymentId) with { Reason = reason, BankResponse = response }, now, ct);
     }
 
     private async Task SignAndSaveAsync(Payment before, Payment after, DateTimeOffset now, CancellationToken ct)

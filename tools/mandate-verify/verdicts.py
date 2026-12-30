@@ -45,6 +45,8 @@ class Facts:
     revoked: set[str] | None = None  # None: could not be looked up
     decision: str = "absent"  # absent | unbound | inconsistent | valid (decision_evidence.py)
     decision_record: dict | None = None  # only when bound to the receipt
+    bank_response: str = "absent"  # absent | unchecked | invalid | unbound | bound (bank_response.py)
+    bank_statement: dict | None = None  # what the external bank signed, only when about this payment
 
 
 @dataclass(frozen=True)
@@ -99,9 +101,14 @@ RECORDED_PAID = Question(
     "recorded_paid", "The bank agent's receipt records this payment as paid",
     "the bank agent's signature", ("receipt.status",),
     ("This is what the receipt says, not the external bank's ledger", "A newer receipt may exist"))
+BANK_CONFIRMED = Question(
+    "bank_confirmed_paid", "The external bank signed that this payment, by its references, amount and currency, was completed",
+    "the external bank's signature", ("bank_response", "receipt.end_to_end_id"),
+    ("This is the bank's statement at that time, not its ledger", "A bank that does not sign its answers leaves this open",
+     "The bank agent chose which answer to keep"))
 LEDGER_PAID = Question(
     "bank_ledger_paid", "The money moved at the external bank", "no evidence of this kind exists in a bundle", (),
-    ("Only the external bank can answer this; the receipt is the bank agent's statement",))
+    ("Only the external bank's own books can answer this; receipts and signed responses are statements",))
 USER_UNDERSTOOD = Question(
     "user_understood", "The user read and understood the amount and the payee", "no evidence of this kind exists in a bundle", (),
     ("A signed approval shows what the gateway recorded, not what a person understood",))
@@ -285,10 +292,22 @@ def recorded_paid(f: Facts) -> Answer:
     return _answer(RECORDED_PAID, [], [] if status == "settled" else ["receipt_unresolved"], "receipt_settled", **details)
 
 
+def bank_confirmed(f: Facts) -> Answer:
+    if f.bank_response == "absent":
+        return _answer(BANK_CONFIRMED, [], ["bank_response_missing"], "")
+    missing = [] if f.bank_response == "bound" else ["bank_response_" + f.bank_response]
+    missing += _unbound(f)
+    if missing or f.bank_statement is None:
+        return _answer(BANK_CONFIRMED, [], missing or ["bank_response_unbound"], "")
+    contrary = ["bank_rejected_payment"] if f.bank_statement["bank_status"] == "Rejected" else []
+    return _answer(BANK_CONFIRMED, contrary, [], "bank_completed_payment", **f.bank_statement)
+
+
 def answers(f: Facts) -> list[Answer]:
     """One answer per question, always in the same order."""
     checked = ((RECORDS_BOUND, records_bound), (GATEWAY_APPROVAL, gateway_approval), (DELEGATED_AUTHORITY, delegated_authority),
-               (UNREVOKED, unrevoked), (ISSUANCE, issuance), (DECISION_RECORD, decision_record), (RECORDED_PAID, recorded_paid))
+               (UNREVOKED, unrevoked), (ISSUANCE, issuance), (DECISION_RECORD, decision_record), (RECORDED_PAID, recorded_paid),
+               (BANK_CONFIRMED, bank_confirmed))
     out = [_answer(q, [], ["bundle_malformed"], "") if f.version == 0 else rule(f) for q, rule in checked]
     return [*out, _answer(LEDGER_PAID, [], ["external_ledger_evidence_unavailable"], ""),
             _answer(USER_UNDERSTOOD, [], ["comprehension_evidence_unavailable"], "")]

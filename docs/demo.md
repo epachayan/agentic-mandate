@@ -50,7 +50,8 @@ files. To run it by hand on the saved bundle:
 ```sh
 python tools/mandate-verify/mandate_verify.py /tmp/e2e/demo-evidence/bundle.json \
   --trust-bundle /tmp/e2e/pki/delegation/bundle.pem --gateway-jwks /tmp/e2e/demo-evidence/gateway-jwks.json \
-  --bank-jwks /tmp/e2e/demo-evidence/bank-jwks.json --trust-jwks /tmp/e2e/demo-evidence/trust-jwks.json
+  --bank-jwks /tmp/e2e/demo-evidence/bank-jwks.json --trust-jwks /tmp/e2e/demo-evidence/trust-jwks.json \
+  --aspsp-jwks /tmp/e2e/keys/aspsp-jwks.json --aspsp-iss 0015800001041RHAAY
 ```
 
 **Proves:** the payment was made with a payment certificate issued under a run certificate for this
@@ -127,11 +128,13 @@ with `CUSTODIAN DEMO PASS` only if each one ends exactly as stated, including th
 | the database | changes the payee | caught: `intent_mismatch`, `certificate_invalid`, `decision_evidence_mismatch` |
 | the database | deletes the approval | caught: `assertion_missing` |
 | the database | edits the policy decision | caught: `decision_evidence_mismatch` |
-| the database | puts back an earlier, genuine `unresolved` receipt | **not caught**: `recorded_paid` cannot be determined |
+| the database | puts back an earlier, genuine `unresolved` receipt | caught: `bank_response_mismatch` (ADR D40) |
+| the database | does the same and hides the external bank's answer | **not caught**: `recorded_paid` and `bank_confirmed_paid` cannot be determined |
 | the receipt key | signs for another payee | caught: `intent_mismatch`, `certificate_invalid` |
 | the receipt key | signs the user's answer itself | caught: `assertion_invalid` |
 | the receipt key | moves acceptance back by a day | caught: `certificate_invalid`, `assertion_invalid` |
-| the receipt key | signs `failed` for a payment that was made | **not caught**: `recorded_paid` is contradicted, wrongly |
+| the receipt key | signs `failed` for a payment that was made | caught: `bank_response_mismatch` |
+| the receipt key | does the same and hides the external bank's answer | **not caught**: `recorded_paid` is contradicted, wrongly; `bank_confirmed_paid` cannot be determined |
 | the receipt key | claims that no approval was needed | **not caught**, but `gateway_approval` cannot be determined |
 | the receipt key | invents the policy reasons, removes the model claim | **not caught**: `decision_record` stays settled |
 | the receipt key | moves acceptance back to when the approval was signed | **not caught**: a revocation in between could be hidden |
@@ -141,7 +144,7 @@ with `CUSTODIAN DEMO PASS` only if each one ends exactly as stated, including th
 by the trust authority and the gateway, whose keys the bank agent does not hold. The trust authority's log
 names the payee of the payment certificate even if the bank agent deletes the payment.
 
-**Rests on the bank agent's word alone:** the outcome, the acceptance time (within the validity of the
+**Rests on the bank agent's word alone:** the outcome when the external bank's signed answer is missing, the acceptance time (within the validity of the
 certificates and the approval), the policy decision record, and that every payment and the latest receipt were
 shown. A receipt that someone else kept exposes a later one with another outcome.
 

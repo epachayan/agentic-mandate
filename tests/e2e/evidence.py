@@ -16,11 +16,14 @@ import sys
 import httpx
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools" / "mandate-verify"))
+sys.path[:0] = [str(ROOT / "tools" / "mandate-verify"), str(ROOT / "contracts" / "tools")]
+import bank_response  # noqa: E402
+
 import mandate_verify  # noqa: E402
 
 GATEWAY = "https://127.0.0.1:58102"
 BANK = "https://127.0.0.1:58202"
+ASPSP_ISS = "0015800001041RHAAY"  # tests/e2e/world.py
 KC_TOKEN = "http://127.0.0.1:58080/realms/mandate/protocol/openid-connect/token"
 
 
@@ -43,7 +46,8 @@ def fetch(c: httpx.Client, trust: str, token: str, payment_id: str, sub: str, ou
     r = c.get(f"{BANK}/v1/payments/{payment_id}/evidence", params={"sub": sub}, headers={"Authorization": "Bearer " + token})
     assert r.status_code == 200, f"evidence export: {r.status_code} {r.text}"
     files = {"bundle": out_dir / "bundle.json", "gateway": out_dir / "gateway-jwks.json", "bank": out_dir / "bank-jwks.json",
-             "trust": out_dir / "trust-jwks.json", "trust_bundle": trust_bundle}
+             "trust": out_dir / "trust-jwks.json", "trust_bundle": trust_bundle,
+             "aspsp": trust_bundle.parents[2] / "keys" / "aspsp-jwks.json"}  # from the (fake) external bank, not from Mandate
     files["bundle"].write_text(json.dumps(r.json(), indent=2), encoding="utf-8")
     for name, url in (("gateway", f"{GATEWAY}/.well-known/jwks.json"), ("bank", f"{BANK}/.well-known/jwks.json"), ("trust", f"{trust}/.well-known/jwks.json")):
         k = keys_client.get(url)
@@ -56,4 +60,4 @@ def verify(files: dict[str, pathlib.Path], bundle: dict | None = None) -> mandat
     load = mandate_verify.load_jwks
     b = bundle if bundle is not None else json.loads(files["bundle"].read_text(encoding="utf-8"))
     return mandate_verify.verify(b, files["trust_bundle"].read_text(encoding="utf-8"), load(str(files["gateway"])), load(str(files["bank"])),
-                                 load(str(files["trust"])))
+                                 load(str(files["trust"])), aspsp_keys=bank_response.load_jwks(str(files["aspsp"])), aspsp_iss=ASPSP_ISS)

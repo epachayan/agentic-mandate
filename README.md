@@ -169,7 +169,7 @@ not a claim that every integration test ran in every environment.
 | Orchestrator (Python) | Deterministic model-output guards, graph durability, account linking and delegation |
 | Contracts | 152 delegation golden vectors, three-way differential over 844 cases, emitted event schemas and Go certificate interop |
 | End to end | User journey and trust-layer cases across four services over mTLS; separate rogue-agent demo |
-| Evidence verifier | Valid and broken v1/v2 bundles, RFC 9162 inclusion/consistency and Go audit interop |
+| Evidence verifier | Valid and broken v1 to v4 bundles, RFC 9162 inclusion/consistency and Go audit interop |
 
 ## Repository layout
 

@@ -62,7 +62,9 @@ archive, inventory and bank pins; CI runs it. Set `Bank__ExpectedPolicyHash` and
 `Bank__ExpectedOpaVersion` from `policy/release/bank.env`, and mount
 `Bank__PolicyInventoryFile=/policy/inventory.json`. Drain old bank writers, apply migration 0005,
 deploy the matching immutable bundle and pins together, then start new writers. Old payments keep
-their version 2 export; new payments need the version 3 record.
+their version 2 export; new payments need the version 3 record. With the external bank's response keys
+pinned (`Bank__VrpResponseJwksFile`, `Bank__VrpResponseIssuer`), its signed final answer is verified, kept and exported
+as version 4 (ADR D40, docs/operations.md).
 
 ## Layout
 

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Mandate.Bank.Application;
+using Mandate.Bank.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -22,7 +23,13 @@ public sealed record VrpOptions
     public string? FinancialId { get; init; }             // x-fapi-financial-id, if the ASPSP requires it
     public required string SigningKeyId { get; init; }    // kid registered in the directory (OBSeal)
     public required string JwsIssuer { get; init; }       // http://openbanking.org.uk/iss
-    public string TrustAnchor { get; init; } = "openbanking.org.uk";
+    public string TrustAnchor { get; init; } = DefaultTrustAnchor;
+    public const string DefaultTrustAnchor = "openbanking.org.uk";
+
+    /// <summary>The bank's pinned response keys (ADR D40). Null: response signatures are not looked at.</summary>
+    public BankResponseVerifier? Responses { get; init; }
+    /// <summary>Treat an answer without a signature as no answer.</summary>
+    public bool RequireSignedResponses { get; init; }
 }
 
 /// <summary>
@@ -86,16 +93,17 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         };
         req.Headers.Add("x-idempotency-key", i.IdempotencyKey);
         req.Headers.Add("x-jws-signature", DetachedSignature(payload));
-        return await SendAsync(req, sent: true, ct, i.SendBefore);
+        return await SendAsync(req, sent: true, ct, i.SendBefore, endToEndId: i.EndToEndId);
     }
 
     public async Task<BankResult> GetStatusAsync(string bankPaymentId, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(options.ApiBase, "domestic-vrps/" + Uri.EscapeDataString(bankPaymentId)));
-        return await SendAsync(req, sent: false, ct);
+        return await SendAsync(req, sent: false, ct, bankPaymentId: bankPaymentId);
     }
 
-    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, CancellationToken ct, DateTimeOffset? sendBefore = null)
+    private async Task<BankResult> SendAsync(HttpRequestMessage req, bool sent, CancellationToken ct, DateTimeOffset? sendBefore = null,
+        string? endToEndId = null, string? bankPaymentId = null)
     {
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
         req.Headers.Add("x-fapi-interaction-id", Guid.NewGuid().ToString());
@@ -129,12 +137,14 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
         using (resp)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
+            var signed = await SignedAsync(resp, sent, endToEndId, bankPaymentId, ct);
             switch (resp.StatusCode)
             {
                 case HttpStatusCode.Created or HttpStatusCode.OK:
                     try
                     {
-                        return MapStatus(text);
+                        var result = MapStatus(signed?.Body ?? text);
+                        return result.Outcome == BankOutcome.Pending ? result : result with { Response = signed };
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
                     {
@@ -176,6 +186,35 @@ public sealed class OpenBankingVrpAdapter(HttpClient http, VrpOptions options, R
                     log.LogWarning("bank rejected request: {Status} {Code}", (int)resp.StatusCode, code);
                     return new BankResult(BankOutcome.Rejected, null, code) { RequestRefused = true };
             }
+        }
+    }
+
+    /// <summary>The verified signed answer, or null when there is none to verify. A wrong signature, an answer about
+    /// another payment, or a missing signature where one is required leaves the outcome unknown (ADR D40).</summary>
+    private async Task<SignedBankResponse?> SignedAsync(HttpResponseMessage resp, bool sent, string? endToEndId, string? bankPaymentId, CancellationToken ct)
+    {
+        if (options.Responses is null)
+        {
+            return null;
+        }
+        var accepted = resp.StatusCode is HttpStatusCode.Created or HttpStatusCode.OK;
+        if (!resp.Headers.TryGetValues("x-jws-signature", out var values))
+        {
+            return accepted && options.RequireSignedResponses ? throw NoAnswer("bank response is not signed") : null;
+        }
+        var signed = options.Responses.Verify(await resp.Content.ReadAsByteArrayAsync(ct), string.Join(',', values), out var refusal);
+        if (signed is null)
+        {
+            throw NoAnswer("bank response signature: " + refusal);
+        }
+        return accepted && BankResponseVerifier.AboutAnother(signed, endToEndId, bankPaymentId) is { } why
+            ? throw NoAnswer("signed bank response: " + why)
+            : signed;
+
+        Exception NoAnswer(string why)
+        {
+            log.LogError("{Problem}; the outcome is treated as unknown", why);
+            return sent ? new BankOutcomeUnknownException(why) : new BankTransientException(why);
         }
     }
 

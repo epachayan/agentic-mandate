@@ -1,12 +1,13 @@
 """Verify a payment's evidence bundle offline (contracts/evidence.md).
 
     python tools/mandate-verify/mandate_verify.py bundle.json --trust-bundle bundle.pem \
-        --gateway-jwks gateway-jwks.json --bank-jwks bank-jwks.json --trust-jwks trust-jwks.json
+        --gateway-jwks gateway-jwks.json --bank-jwks bank-jwks.json --trust-jwks trust-jwks.json \
+        [--aspsp-jwks the-banks-own-jwks.json --aspsp-iss the-banks-issuer]
 
     python tools/mandate-verify/mandate_verify.py consistency old-checkpoint.jws new-checkpoint.jws \
         proof.json --trust-jwks trust-jwks.json
 
-The first form checks an evidence bundle (version 1, 2 or 3). The second checks that the trust
+The first form checks an evidence bundle (version 1 to 4). The second checks that the trust
 authority's audit log behind a newer signed tree head extends the one behind an older head
 (GET /v1/audit/consistency): that is how a monitor detects a rewritten log.
 
@@ -40,6 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "contracts" / "tools"))
+import bank_response
 import decision_evidence
 import verdicts
 from decision_canonical import loads as decision_loads
@@ -256,8 +258,8 @@ def verify_jws(token: Any, keys: dict[str, ec.EllipticCurvePublicKey], typ: str)
 # ---- the checks --------------------------------------------------------------------------------
 
 def _shape(b: Any) -> str | None:
-    if not isinstance(b, dict) or b.get("version") not in (1, 2, 3) or isinstance(b.get("version"), bool):
-        return "not a version 1, 2 or 3 bundle"
+    if not isinstance(b, dict) or b.get("version") not in (1, 2, 3, 4) or isinstance(b.get("version"), bool):
+        return "not a version 1, 2, 3 or 4 bundle"
     for k, t in (("payment_id", str), ("intent", dict), ("accepted_at", int), ("peer_spiffe_id", str), ("delegation", str),
                  ("receipt", str), ("audit", dict)):
         if not isinstance(b.get(k), t) or isinstance(b.get(k), bool):
@@ -274,6 +276,11 @@ def _shape(b: Any) -> str | None:
         amount_minor(b["intent"]["amount"])
     except (ValueError, OverflowError):
         return "intent amount is not readable as minor units"
+    answer = b.get("bank_response")
+    if b["version"] >= 4 and (not isinstance(answer, dict) or set(answer) != {"body", "signature"} or not all(isinstance(v, str) for v in answer.values())):
+        return "a version 4 bundle needs bank_response {body, signature}"
+    if b["version"] < 4 and "bank_response" in b:
+        return "bank_response needs version 4"
     a = b["audit"]
     if not isinstance(a.get("entries"), list) or not a["entries"] or not isinstance(a.get("checkpoint"), str):
         return "audit needs entries and a checkpoint"
@@ -304,15 +311,17 @@ def chain_serials(header: str) -> list[str]:
 
 
 def verify(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: dict, trust_keys: dict, *,
-           gateway_iss: str = GATEWAY_ISS, bank_iss: str = BANK_ISS, trust_iss: str = TRUST_ISS) -> Report:
-    """Every check, then the answers that follow from what the checks established."""
-    rep = _check(bundle, trust_bundle_pem, gateway_keys, bank_keys, trust_keys, gateway_iss, bank_iss, trust_iss)
+           gateway_iss: str = GATEWAY_ISS, bank_iss: str = BANK_ISS, trust_iss: str = TRUST_ISS,
+           aspsp_keys: dict | None = None, aspsp_iss: str | None = None) -> Report:
+    """Every check, then the answers that follow from what the checks established. bank_keys are the bank
+    agent's (receipts); aspsp_keys are the external bank's own (bank_response, version 4)."""
+    rep = _check(bundle, trust_bundle_pem, gateway_keys, bank_keys, trust_keys, gateway_iss, bank_iss, trust_iss, aspsp_keys, aspsp_iss)
     rep.answers = verdicts.answers(rep.facts)
     return rep
 
 
 def _check(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: dict, trust_keys: dict,
-           gateway_iss: str, bank_iss: str, trust_iss: str) -> Report:
+           gateway_iss: str, bank_iss: str, trust_iss: str, aspsp_keys: dict | None, aspsp_iss: str | None) -> Report:
     rep = Report()
     why = _shape(bundle)
     if why:
@@ -383,6 +392,7 @@ def _check(bundle: Any, trust_bundle_pem: str, gateway_keys: dict, bank_keys: di
         if receipt.get("accepted_at") != at:
             rep.fail("delegation_mismatch", f"receipt accepted_at {receipt.get('accepted_at')!r} != bundle accepted_at {at}")
     decision_evidence.check(b, receipt, rep)
+    bank_response.check(b, receipt, assertion, aspsp_keys, aspsp_iss, rep)
 
     # audit segment and checkpoint (delegation.md section 9)
     entries = b["audit"]["entries"]
@@ -620,18 +630,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gateway-jwks", required=True, help="approval assertion keys")
     ap.add_argument("--bank-jwks", required=True, help="receipt keys")
     ap.add_argument("--trust-jwks", required=True, help="checkpoint keys")
+    ap.add_argument("--aspsp-jwks", help="the external bank's response signing keys, from the bank itself (version 4)")
+    ap.add_argument("--aspsp-iss", help="the external bank's issuer in its response signatures; needed with --aspsp-jwks")
     ap.add_argument("--gateway-iss", default=GATEWAY_ISS)
     ap.add_argument("--bank-iss", default=BANK_ISS)
     ap.add_argument("--trust-iss", default=TRUST_ISS)
     ap.add_argument("--format", choices=("text", "json"), default="text")
     a = ap.parse_args(argv)
+    if bool(a.aspsp_jwks) != bool(a.aspsp_iss):
+        ap.error("--aspsp-jwks and --aspsp-iss go together")
     about = {"bundle_version": None, "payment_id": None, "accepted_at": None}
     try:
         bundle = decision_loads(Path(a.bundle).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return _unreadable("bundle_malformed", e, a.format, verdicts.answers(verdicts.Facts()), **about)
     rep = verify(bundle, Path(a.trust_bundle).read_text(encoding="utf-8"), load_jwks(a.gateway_jwks), load_jwks(a.bank_jwks), load_jwks(a.trust_jwks),
-                 gateway_iss=a.gateway_iss, bank_iss=a.bank_iss, trust_iss=a.trust_iss)
+                 gateway_iss=a.gateway_iss, bank_iss=a.bank_iss, trust_iss=a.trust_iss,
+                 aspsp_keys=bank_response.load_jwks(a.aspsp_jwks) if a.aspsp_jwks else None, aspsp_iss=a.aspsp_iss)
     if rep.facts.version:
         about = {"bundle_version": rep.facts.version, "payment_id": rep.facts.payment_id, "accepted_at": rep.facts.accepted_at}
     return _print(rep, "evidence bundle verifies", a.format, **about)

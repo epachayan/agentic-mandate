@@ -39,5 +39,10 @@ public sealed class BankOptions
     public string? VrpTransportCertFile { get; set; }
     public string? VrpTransportKeyFile { get; set; }
     public string? VrpFinancialId { get; set; }
+    /// <summary>The external bank's response signing keys (JWKS), pinned by the operator, and its iss (ADR D40).</summary>
+    public string? VrpResponseJwksFile { get; set; }
+    public string? VrpResponseIssuer { get; set; }
+    /// <summary>An answer without a signature is no answer. Needs the keys.</summary>
+    public bool VrpRequireSignedResponses { get; set; }
     public int WorkerBatch { get; set; } = 50;
 }

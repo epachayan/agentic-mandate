@@ -179,6 +179,17 @@ start-up refusals", ADR D33); a crash-looping pod after a config change usually 
   `Production`, `Staging`, `Development` or `Test` (`ASPNETCORE_ENVIRONMENT`).
 * The bank's `/v1` API answers only on the internal mTLS port (8443); 8080 serves health only.
 
+### The external bank's response signatures (ADR D40)
+
+Get the bank's response signing keys and issuer from the bank or its directory, not from a response. Mount the JWKS
+and set `Bank__VrpResponseJwksFile` and `Bank__VrpResponseIssuer`. If the bank signs every answer, also set
+`Bank__VrpRequireSignedResponses=true`; try it in the bank's sandbox first, because an answer without a signature then
+leaves a payment open. The file is read at start-up: add a new key before the bank starts to use it, and restart. A log
+line `bank response signature: ...` with payments that stay open means wrong or outdated keys; the payments are not
+lost, they are polled again. Keep old keys for as long as evidence must be checked.
+
+Deploy the verifier that accepts evidence version 4 before the bank agent. Migration 0006 only adds nullable columns.
+
 ### Database migrations
 Each service ships `migrate` as a command and a PreSync Job; migrations run under an advisory
 lock, are forward-only, and must be backward compatible with the running version (expand →
