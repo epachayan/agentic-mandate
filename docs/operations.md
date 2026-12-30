@@ -141,7 +141,8 @@ the new key and drop the old one after an hour.
    `kubectl -n mandate create configmap audit-monitor-trust-keys --from-file=trust-jwks.json`.
 2. Store the first head: `kubectl -n mandate create job --from=cronjob/audit-monitor-init audit-monitor-first`.
    Keep the `tree_size` and `root_hash` it prints somewhere outside the cluster.
-   Do not start it while a check is running: they share the state volume.
+   Do not start it while a check is running: they share the state volume. The log must have at least one
+   entry: before the first certificate or revocation, `init` says `log_empty`, and checks fail until it has run.
 3. Apply the alerts: `kubectl apply -n mandate -f deploy/k8s/alerts/audit-monitor.yaml`. They need the
    Prometheus Operator and kube-state-metrics. Confirm that Prometheus loaded both rules (some
    installations select rules by label) and that a critical alert reaches someone.

@@ -757,6 +757,14 @@ the pinned keys, the stored head and the alerts together. An outside witness
 that compares heads would add an independent check; RFC 3161 timestamps would prove when a head existed,
 not that everyone saw the same log. Both stay in task 7.
 
+**Cluster trial (2026-12-30).** Run in a throwaway k3s v1.33.6 with SPIRE, the CSI driver, enforced
+NetworkPolicies and restricted pod security, from the manifests in `deploy/k8s/base`. `init`, an unchanged log and a
+grown log passed. After the stored tree was rewritten in the database, the job failed once, without a retry, with
+`tampering_suspected`, and the next check failed again. Different from production: a stand-in for Keycloak that
+serves one key, Postgres and NATS without TLS (`TRUST_ENV=dev`), one node, locally built images, and no Prometheus,
+so the alerts were not exercised there. The trial found that no policy let the operator Job send anything, which cut
+off the kill switch, reconciliation and evidence export in a cluster; `test_network_policies.py` now compares both sides.
+
 ## Verdicts per dispute question (D38)
 
 *D38 (owner 2026-12-29). mandate-verify answers stated questions with settled, contradicted or cannot be

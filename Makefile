@@ -29,6 +29,7 @@ vectors:
 policy:
 	$(PYTHON) tools/build_policy_bundle.py --check
 	$(PYTHON) -m unittest discover -s tools -p test_build_policy_bundle.py
+	$(PYTHON) -m unittest discover -s tools -p test_network_policies.py
 	opa fmt --fail policy && opa check --strict policy/payments.rego policy/payments_test.rego
 	opa test -v --coverage --threshold 95 policy/payments.rego policy/payments_test.rego
 

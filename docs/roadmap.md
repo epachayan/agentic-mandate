@@ -28,6 +28,7 @@ the same merge.
 | 6 MCP server | approved 2026-12-30, not started | | design, then code | Claude Code |
 | 7 Audit log monitor (D37) | merged, reviewed | `feat/audit-monitor` | fixes below | see next row |
 | 7 Monitor review fixes, `make e2e` exit status | merged, reviewed | `fix/monitor-review` | nothing | nobody |
+| 7 Monitor trial in a cluster | merged; it worked, and found that the operator Job had no network access (fixed) | `fix/cluster-trial` | review of the new policy | Codex reviews |
 | 7 Timestamps, external bank response | approved 2026-12-30, not started | | design, then code | Claude Code |
 | 8 Hostile-custodian demo | approved 2026-12-30, not started | | design, then code | Claude Code |
 | Go 1.27.5 and x/net v0.64.0 (reported vulnerabilities) | merged, reviewed | `fix/go-1.27.5` | nothing | nobody |
@@ -35,8 +36,7 @@ the same merge.
 | README and report read as an outside reader | merged | `docs/outside-reader-fixes` | nothing | nobody |
 
 Before the one merge to main: every row above merged or deferred by the owner, a full run and `make lint`
-and `make audit` on `work/mandate-tasks`, and the owner's approval. The monitor has not run in a real
-Kubernetes cluster.
+and `make audit` on `work/mandate-tasks`, and the owner's approval.
 
 Reviews, 2026-12-30: Codex reviewed tasks 2 and 4 and Claude Code reviewed Codex's fixes, adding one (no
 corrupted bundle stops mandate-verify). The owner then gave the go-ahead for tasks 6, 8 and the rest of 7, for a
