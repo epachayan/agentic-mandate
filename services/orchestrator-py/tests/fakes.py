@@ -89,6 +89,7 @@ class FakeBank:
         self.auto_limit = auto_limit_minor
         self.payments: dict[str, dict] = {}
         self.submit_calls: list[str] = []
+        self.claims: list[dict] = []
         self.submit_failures = 0
         self.used_jtis: set[str] = set()
 
@@ -112,9 +113,10 @@ class FakeBank:
         i = canon.Intent.parse(intent)
         return {**self._decide(i, assertion), "intent_hash": i.hash()}
 
-    async def submit(self, token: str, idem: str, client_reference: str, intent: dict, assertion: str | None):
+    async def submit(self, token: str, idem: str, client_reference: str, intent: dict, assertion: str | None, extraction_claim: dict):
         _scope(token, "bank-agent", "payments:initiate")
         self.submit_calls.append(idem)
+        self.claims.append(extraction_claim)
         if self.submit_failures:
             self.submit_failures -= 1
             raise Transient("bank agent unavailable")

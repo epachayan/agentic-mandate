@@ -12,6 +12,7 @@ from langgraph.types import Command, interrupt
 
 from .. import canon
 from ..clients.base import Problem
+from ..llm import unavailable
 from ..security.tokens import NotLinked
 from . import delegation as dlg
 from . import rules
@@ -74,7 +75,8 @@ async def find_bill(state: RunState, runtime: Runtime[Deps]) -> Command:
             continue
         candidates.append({"message_id": hit["id"], "from": msg.get("from", ""), "subject": msg.get("subject", ""),
                            "received_at": msg.get("received_at", ""), "biller_name": ex.biller_name, "amount": amount,
-                           "currency": currency, "due_date": ex.due_date, "period": ex.billing_period})
+                           "currency": currency, "due_date": ex.due_date, "period": ex.billing_period,
+                           "extraction_claim": ex.claim or unavailable("not_supplied")})
     if not candidates:
         return _end_with("I couldn't find a recent bill in your inbox. Forward it to your Gmail or tell me which biller.", "no_bill")
     candidates.sort(key=lambda c: c["received_at"], reverse=True)
@@ -173,8 +175,11 @@ async def submit_payment(state: RunState, runtime: Runtime[Deps]) -> Command:
     except TrustFailure:
         return _end_with(TRUST_DOWN, "trust_unavailable")
     header = dlg.payment_header({**state, **deleg})
+    # Evidence only (ADR D36): what extracted this bill, as checkpointed then. A run from before this
+    # field existed says so; today's configuration is not claimed for it.
+    claim = (state.get("bill") or {}).get("extraction_claim") or unavailable("legacy_checkpoint")
     try:
-        _, p = await d.bank.submit(token, f"{state['run_id']}:payment", state["run_id"], state["intent"], assertion, **dlg.delegation_headers(header))
+        _, p = await d.bank.submit(token, f"{state['run_id']}:payment", state["run_id"], state["intent"], assertion, claim, **dlg.delegation_headers(header))
     except Problem as e:
         if e.kind == "approval_required" and not assertion:
             return Command(update={"evaluation": {**state.get("evaluation", {}), "reasons": e.body.get("reasons", [])}},

@@ -1,8 +1,13 @@
 # Agent Trust Layer: identity, authority and evidence for AI agents that move money
 
 Report on the Agent Trust Layer added to Mandate, a reference system in which an AI agent acts for a
-user over WhatsApp, email and a bank. Status: complete (tag `atl-complete-2`, November 2026).
-Audience: engineers building agentic workflows, and security reviewers.
+user over WhatsApp, email and a bank. Audience: engineers building agentic workflows, and security
+reviewers.
+
+This is a snapshot of the layer as completed in November 2026 (first published in commit `940f0ba`). Test
+counts and timings are from that time; the wording of some claims was tightened in December 2026. For
+the current state see [security.md](../security.md) (threats and known limits),
+[testing.md](../testing.md) and [publication-readiness.md](../publication-readiness.md).
 
 ## 1. Summary
 
@@ -19,16 +24,18 @@ The Agent Trust Layer closes that gap with a small certificate authority for age
   currency or lifetime. The issuing authority refuses wider requests by name, and every verifier
   checks the rule again.
 - **Verification beside every effect.** The bank (together with its policy engine) and the gateway
-  (mail, approvals, messages) verify the chain on every call. Each certificate is bound to the
+  (mail, approvals, messages) verify the chain on every call, and in `enforce` mode reject a call that
+  fails. Each certificate is bound to the
   calling workload's mTLS identity and to the user's access token.
-- **Revocation in under a second.** One run, all of a user's runs, or a whole workload can be
+- **Revocation within 30 seconds.** One run, all of a user's runs, or a whole workload can be
   revoked. The kill switch also blocks new issuance. Verifiers fail closed when their revocation
-  list is older than 30 s.
-- **Tamper-evident audit.** Every decision is appended to a hash-chained log with an RFC 6962 Merkle
-  tree beside it. Signed tree heads let an outside monitor prove the log was never rewritten.
-- **Offline dispute evidence.** For any payment an operator can export a bundle containing the
-  signed approval, the certificate chain, the bank receipt and an audit proof. A standalone tool
-  checks the bundle with public keys only.
+  list is older than 30 s. Events usually make it faster: 0.2 s in an idle demo, not a guarantee.
+- **Tamper-evident audit.** Every certificate issued, renewed or revoked is appended to a hash-chained
+  log with an RFC 6962 Merkle tree beside it. Signed tree heads let a monitor that kept earlier ones
+  detect a rewrite.
+- **Offline dispute evidence.** For any finished payment an operator can export a bundle containing the
+  signed approval (when one was needed), the certificate chain, the bank agent's receipt and an audit
+  proof. A standalone tool checks with public keys only that they are genuine and agree.
 
 The layer adds containment and attribution on top of controls the system already had: separation
 of duties across services, per-call token exchange, SPIFFE mTLS, policy evaluated beside the
@@ -59,7 +66,7 @@ approval, receipt or bank key and has no network path to the bank.
 | T18 | A compromised agent widens its own authority | issuance narrows against the parent and fixed caps; every verifier re-checks narrowing; policy hard-denies mismatches |
 | T19 | A delegation replayed by another workload or for another user | the certificate is bound to the mTLS peer and to the access token's subject |
 | T20 | A stale or withheld revocation list | signed, numbered lists; fail closed after 30 s; JetStream events for speed |
-| T21 | Trust authority compromise | it cannot pay or approve; every issuance is audited; caps and allow-lists bound what it can mint |
+| T21 | Trust authority compromise | it holds no key that can pay or approve. Its caps, allow-lists and audit limit normal issuance only: whoever holds its intermediate key can mint certificates outside them, unlogged. The bank's own registry, mandate, policy and approval checks still apply |
 | T22 | Audit tampering | hash chain plus Merkle tree; signed tree heads; consistency proofs for monitors |
 | T23 | A leaky kill switch (a revoked user gets new certificates) | revocation by user or workload records a block that issuance consults atomically |
 | T24 | A compromised agent reads mail or messages users outside a live run | the gateway enforces the run certificate per route scope |
@@ -130,11 +137,13 @@ disagreements. For every rule, removing it must make at least one vector fail.
 
 | Consumer | Enforces |
 |---|---|
-| bank agent | R1 to R10 before touching the store. R11 and six hard-deny reasons go into the OPA policy input, and no approval can override them: `delegation_missing`, `_invalid`, `_revoked`, `scope_exceeds_delegation`, `amount_exceeds_delegation`, `payee_mismatch_delegation`. |
+| bank agent | R1 to R10 before touching the store. R11 and the delegation facts go into the OPA policy input. Failures are hard denials that no approval can override: `delegation_missing`, `_invalid`, `_revoked`, `scope_exceeds_delegation`, and a mismatch of amount, payee or currency ([policy](../../policy/payments.rego)). |
 | gateway | R1 to R10 plus the route's scope on mail reads, approval requests, connections and notifications |
 | orchestrator | requests certificates, renews them across long approval waits, re-issues payment certificates, attaches the header to every call, and revokes its own run at terminal states |
 
-Each consumer has a rollout mode (`off`, `observe`, `enforce`). Production refuses `off`.
+Each consumer has a rollout mode (`off`, `observe`, `enforce`). Production refuses `off`. It allows
+`observe`, which logs failures and rejects nothing, so the properties in section 5 hold only in
+`enforce`. The production overlay sets `enforce`.
 
 ### 4.5 Revocation and the kill switch
 
@@ -151,7 +160,9 @@ bank and at the gateway 0.2 s after the operator's call.
 
 ### 4.6 Audit log
 
-Every issue, refusal, renewal and revocation appends a row. Each row's `entry_hash` covers the
+Every issue, renewal and revocation commits together with its row. Refusals of authenticated callers
+are recorded too, if the store is available; malformed or unauthenticated requests are refused without a
+row. Payment policy decisions are not in this log. Each row's `entry_hash` covers the
 previous row's hash. Beside the chain sits a Merkle tree over the same entries (RFC 6962 and RFC
 9162). The leaf is `SHA-256(0x00 || entry_hash)`, so proving one entry included also proves the
 chain behind it. Only complete subtrees are stored, in the append's own transaction, so any root or
@@ -163,7 +174,7 @@ endpoints serve proofs:
 - `GET /v1/audit/inclusion` proves an entry is in a given tree;
 - `GET /v1/audit/consistency` proves an older tree is a prefix of a newer one.
 
-A monitor that keeps signed tree heads detects any rewrite of history.
+A monitor that keeps signed tree heads detects a rewrite of the entries they cover.
 
 ### 4.7 Dispute evidence
 
@@ -173,9 +184,9 @@ and the approval assertion. Its receipt signs `accepted_at` and the payment cert
 An operator exports an evidence bundle (version 2) containing:
 
 - the intent;
-- the gateway-signed approval;
+- the gateway-signed approval, when the policy required one;
 - the certificate chain;
-- the bank receipt;
+- the bank agent's receipt;
 - an audit segment from the certificates' issuance to just past acceptance, with an inclusion proof
   of its last entry in a fresh signed tree head.
 
@@ -188,15 +199,21 @@ types by name, for example `intent_mismatch`, `certificate_invalid`, `inclusion_
 
 ## 5. Security properties
 
+These hold in `enforce` mode, while the gateway, bank agent, registry and policy are not compromised.
+
 - A compromised agent cannot exceed a run's ceiling, widen its scopes, pay a payee its payment
   certificate does not name (a hard deny that no approval overrides), act for another user, or
   replay another workload's delegation.
-- Revocation takes effect at the bank and the gateway within the 30 s staleness bound (0.2 s in
-  practice with events). Revoking a run revokes its payments.
-- The trust authority cannot pay or approve. Compromising it yields certificates within its caps,
-  every one of them logged.
-- A disputed payment can be decided offline from public keys. The approval, the delegation and the
-  receipt must agree, and issuance must be proven in a signed tree head.
+- Revocation takes effect at the bank and the gateway within the 30 s staleness bound. The demo
+  measured 0.2 s with events on an idle stack ([sample](../demo.md)). Revoking a run revokes its
+  payment certificates.
+- The trust authority holds no key that can pay or approve. Compromising it can yield certificates
+  outside its caps and missing from its log. A payment would still need to pass the bank's own
+  registry, mandate, policy and approval checks.
+- Offline checks with public keys show whether the approval (if one was needed), the delegation and the
+  receipt are genuine and agree, and that issuance is in a signed tree head. They authenticate what
+  Mandate signed. They do not prove that money moved at the bank, or that the user understood the
+  prompt.
 - Only operators can export evidence, and the agent's own workload is refused.
 
 ## 6. Residual risks
@@ -268,15 +285,15 @@ documentation.
 
 | Topic | File |
 |---|---|
-| Wire contract (certificates, header, rules, API, audit) | `contracts/delegation.md` |
-| Evidence bundle | `contracts/evidence.md` |
-| Decisions and trade-offs | `docs/decisions.md` (D13 to D27) |
-| Threats and the tests behind them | `docs/security.md` (T17 to T26) |
-| Acceptance scenarios mapped to tests | `docs/testing.md` |
-| Runbooks: revocation, kill switch, audit monitoring, evidence export | `docs/operations.md` |
-| Demo script | `docs/demo.md` |
-| Trust authority | `services/trust-go` |
-| Offline verifier | `tools/mandate-verify` |
+| Wire contract (certificates, header, rules, API, audit) | [delegation.md](../../contracts/delegation.md) |
+| Evidence bundle | [evidence.md](../../contracts/evidence.md) |
+| Decisions and trade-offs | [decisions.md](../decisions.md) (D13 to D27) |
+| Threats and the tests behind them | [security.md](../security.md) (T17 to T26) |
+| Acceptance scenarios mapped to tests | [testing.md](../testing.md) |
+| Runbooks: revocation, kill switch, audit monitoring, evidence export | [operations.md](../operations.md) |
+| Demo script | [demo.md](../demo.md) |
+| Trust authority | [services/trust-go](../../services/trust-go) |
+| Offline verifier | [tools/mandate-verify](../../tools/mandate-verify) |
 
 Reproduce: `make test` for every unit-level suite, `make e2e` for the journey, `make demo` for the
 demo. On Windows, use `./tests/e2e/rancher.ps1 -Full`.

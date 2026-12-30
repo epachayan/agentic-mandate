@@ -8,6 +8,8 @@ production suitability requires deployment review and the limitations in [docs/s
 > registered with your bank, asks you to approve on WhatsApp, pays through Open Banking, and sends
 > a signed receipt by WhatsApp and email.
 
+(BESCOM is the example electricity biller. All accounts and payments here are fakes.)
+
 The model **extracts; it never decides** scopes, ceilings, payees outside the registry or policy.
 Its output selects among code-checked candidates: which registered payee a biller name matches,
 and which amount printed next to a rupee mark is due. Payees come only from the bank's registry, policy is
@@ -16,16 +18,29 @@ payment is idempotent end to end. These controls constrain an orchestrator compr
 gateway, bank agent, registry and policy remain trusted. The bank agent holds payment credentials
 and is part of the trusted computing base.
 
-The bank agent snapshots the creditor and payment initiation when it accepts a payment. A request
-with an uncertain bank outcome can therefore be retried with the same idempotency key even if the
-live payee registry changes, while the first send still requires an active payee and valid mandate.
+The bank agent snapshots the creditor and payment initiation when it accepts a payment, so a retry
+sends the same instruction with the same idempotency key even if the payee registry has changed. It
+never resends more than 23 hours after the first attempt, because a bank keeps the key for 24 hours. A
+payment whose outcome is still unknown then becomes `unresolved`, never `failed`, until the bank's
+answer is recorded (ADR D35). This protects one payment from being sent twice. It does not recognise
+the same bill in a new request: that is a new payment with its own checks and approval.
 
 On top of that, the **Agent Trust Layer** gives every agent run, and every payment it makes, its
-own short-lived X.509 certificate with narrowed scopes and a money ceiling. It is verified by
+own short-lived X.509 certificate with narrowed scopes and a money ceiling. The ceiling limits each
+payment; the bank mandate's period limit controls total spending. The certificate is verified by
 the bank and gateway in enforce mode, revocable with a kill switch per user or workload (up to the 30 s
 list-staleness bound; about 1 s on the event path), recorded in
 an append-only Merkle-tree audit log, and checkable offline as dispute evidence. See the
 [report](docs/trust-layer/REPORT.md).
+
+Terms used below:
+
+| Term | Meaning |
+|---|---|
+| Mandate | the user's existing consent at the bank, with a limit per payment and per period |
+| Run | one workflow, started by one user message |
+| mTLS, SPIFFE SVID | TLS in which both services prove their identity; an SVID is a service's short-lived certificate |
+| OPA | Open Policy Agent, the engine that evaluates the payment rules |
 
 ## Services
 
@@ -66,7 +81,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 | [docs/owasp-agentic.md](docs/owasp-agentic.md) | OWASP agentic risks ASI01 to ASI10: tested controls, gaps and residual risks |
 | [docs/publication-readiness.md](docs/publication-readiness.md) | Public-release review: actual commands, results, mutation evidence, display limitations and outstanding checks |
 | [docs/decisions.md](docs/decisions.md) | Why it is built this way and what was traded away |
-| [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf)) |
+| [docs/trust-layer/REPORT.md](docs/trust-layer/REPORT.md) | **Agent Trust Layer report**: what was built, the security properties, how it was verified, as of November 2026 ([PDF](docs/trust-layer/Agent-Trust-Layer-Report.pdf) of the original text) |
 | [docs/roadmap.md](docs/roadmap.md) | What comes next: standards alignment, operations, the public release checklist |
 | [docs/demo.md](docs/demo.md) | Rogue-agent containment demo: the script, what it proves and what it does not |
 | [docs/trust-layer/](docs/trust-layer/README.md) | Agent Trust Layer index: the report and the contracts |
@@ -90,6 +105,7 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 | OPA | 1.10.x | policy tests (`build.ps1` downloads it into `.tools/` if missing) |
 | Docker or Rancher Desktop | any recent | integration and end-to-end tests |
 | C compiler (gcc / MinGW) | any | Go race detector |
+| kustomize | 5 | `make k8s` only |
 
 ## Build
 
@@ -103,11 +119,15 @@ NetworkPolicies, restricted pod security · signed images with SBOM and provenan
 
 The script creates `.venv`, restores dependencies, builds the gateway executable, publishes the
 bank API, builds the orchestrator wheel and source distribution, and checks the Rego policy.
-Outputs go to `artifacts/`. Building requires no running infrastructure.
+Outputs go to `artifacts/`. Building requires no running infrastructure. This is a partial check: it
+does not cover the trust authority, the shared Go module, the delegation differential or the evidence
+tools. For those use the container launcher under [Test](#test).
 
 **Linux / macOS:**
 
 ```sh
+python3 -m venv .venv && . .venv/bin/activate     # Python 3.12+
+pip install -e './services/orchestrator-py[test]'  # also covers the contract and evidence tools
 make test        # policy, all services, shared Go, contracts, differential and evidence
 make k8s         # render the production Kubernetes overlay
 ```
