@@ -803,8 +803,11 @@ not a traceback without an answer.
 - The caller's SPIFFE ID in the bundle is the bank's unsigned record. A mismatch with the certificate fails
   the check, but it does not contradict the delegation: nobody signed the other value.
 - The log answers need a segment that reaches past acceptance: a last entry later than `accepted_at`, or a
-  tree head signed at or after it. The checks accept a segment that ends at an older head. Such a bundle
-  still verifies, and the revocation and issuance questions stay undetermined.
+  tree head signed at or after it. The checks allow 30 s for clocks, and inside that allowance the bundle
+  verifies while the revocation and issuance questions stay undetermined. (Changed 2026-12-30: a head signed
+  earlier than that used to pass the checks too; it now fails `audit_segment_short`, because a revocation
+  logged between the head and acceptance could be missing. The trust authority signs a new head for every
+  export, so a normal export is not affected.)
 
 **Rejected.** Mapping failure names to verdicts: `certificate_invalid` covers both an unreadable chain and a
 genuine certificate that forbids the payment. Failing the exit code on a contradicted answer: a genuine

@@ -113,7 +113,7 @@ release. No policy replay is required to verify version 3 integrity.
 | `audit_chain_broken` | consecutive `seq`, each `prev_hash` equal to the previous `entry_hash`, each `entry_hash` recomputed (section 9) |
 | `checkpoint_invalid` | ES256 signature against the trust authority JWKS, `typ` `mandate-checkpoint+jwt`, `iss`; version 1: `count` equal to the last `seq`, `head_hash` equal to the last `entry_hash`; versions 2 and 3: a signed tree head (`tree_size` equal to `count`, `root_hash`) |
 | `inclusion_invalid` | versions 2 and 3: `inclusion.tree_size` equals the head's `tree_size`, `inclusion.leaf_index` equals the last `seq - 1`, and the path leads from that entry's leaf hash to `root_hash` (RFC 9162 2.1.3.2) |
-| `audit_segment_short` | versions 2 and 3: the last entry has a readable time and is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`); otherwise an entry logged before acceptance (a revocation) could have been left out |
+| `audit_segment_short` | versions 2 and 3: the last entry has a readable time and is later than `accepted_at + 60 s`, or it is the head (`seq` equals `tree_size`) and that head was not signed more than 30 s before `accepted_at`; otherwise an entry logged before acceptance (a revocation) could have been left out |
 | `issuance_not_logged` | an `issue` or `renew` entry with outcome `ok` for the payment certificate's serial and for its parent's (a renewal issues a new run certificate, so after a long approval wait the parent's issuance is its `renew` entry) |
 
 Notes (printed as `note`, not failures; ADR D35):

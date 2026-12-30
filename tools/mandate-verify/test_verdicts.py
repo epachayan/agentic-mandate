@@ -214,6 +214,10 @@ class VerdictTest(unittest.TestCase):
         self.expect(at_head(self.w.now), "unrevoked_at_acceptance", SETTLED, "no_revocation_in_segment", set())
         for ask in ("unrevoked_at_acceptance", "issuance_in_history", "delegated_authority"):
             self.expect(at_head(self.w.now - 1), ask, UNDETERMINED, "audit_does_not_reach_acceptance", set())
+        # Within the 30 s allowed for clocks the check passes and only the answer stays open; older fails the check.
+        self.expect(at_head(self.w.now - 30), "unrevoked_at_acceptance", UNDETERMINED, "audit_does_not_reach_acceptance", set())
+        self.expect(at_head(self.w.now - 31), "unrevoked_at_acceptance", UNDETERMINED, "audit_does_not_reach_acceptance",
+                    {"audit_segment_short"})
 
     def test_issuance_in_history(self) -> None:
         ask = "issuance_in_history"
