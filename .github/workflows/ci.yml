@@ -55,7 +55,7 @@ jobs:
       - run: opa fmt --fail policy && opa check --strict policy/payments.rego policy/payments_test.rego
       - run: python tools/build_policy_bundle.py --check
       - run: python -m unittest discover -s tools -p test_build_policy_bundle.py
-      - run: pip install pyyaml==6.0.4 && python -m unittest discover -s tools -p test_network_policies.py
+      - run: pip install pyyaml==6.0.4 && python -m unittest discover -s tools -p "test_network_policies.py" && python -m unittest discover -s tools -p "test_k8s_overlays.py"
       - run: opa test -v --coverage --threshold 95 policy/payments.rego policy/payments_test.rego
 
   gateway:
